@@ -16,7 +16,8 @@ class Executor(Protocol):
     name: str
     needs_repo: bool
 
-    def run(self, prompt: str, cwd: Path | None, allowed_tools: list[str]) -> ExecResult: ...
+    def run(self, prompt: str, cwd: Path | None, allowed_tools: list[str],
+            extra_dirs: list[Path] | None = None) -> ExecResult: ...
 
 
 class DryRunExecutor:
@@ -25,7 +26,7 @@ class DryRunExecutor:
     name = "dry-run"
     needs_repo = False
 
-    def run(self, prompt, cwd, allowed_tools):
+    def run(self, prompt, cwd, allowed_tools, extra_dirs=None):
         return ExecResult(True, "[dry-run] no changes made. Prompt that would be sent:\n\n" + prompt)
 
 
@@ -35,9 +36,11 @@ class ClaudeCodeExecutor:
     name = "claude"
     needs_repo = True
 
-    def run(self, prompt, cwd, allowed_tools):
+    def run(self, prompt, cwd, allowed_tools, extra_dirs=None):
         cmd = [settings.claude_bin, "-p", prompt, "--permission-mode", "acceptEdits",
                "--allowedTools", ",".join(allowed_tools)]
+        for d in extra_dirs or []:           # read access to folders outside the repo (unpacked IRS ZIP)
+            cmd += ["--add-dir", str(d)]
         if settings.claude_model:
             cmd += ["--model", settings.claude_model]
         try:

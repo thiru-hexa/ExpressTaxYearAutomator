@@ -41,14 +41,14 @@ def test_needs_tax_year():
 def test_option1_skips_8849_only_step_for_2290(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     rec = orchestrator.execute(_rec(RunOption.SCHEMA_RULES), lambda r: None, DryRunExecutor())
-    assert [s.status for s in rec.steps if s.id == "s12"] == [StepStatus.SKIPPED]
+    assert [s.status for s in rec.steps if s.id == "s9"] == [StepStatus.SKIPPED]
 
 
-def test_option2_includes_option1_steps(tmp_path, monkeypatch):
+def test_option2_has_its_own_new_tax_year_schema_steps(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     rec = orchestrator.execute(_rec(RunOption.PREFILE), lambda r: None, DryRunExecutor())
     ids = [s.id for s in rec.steps]
-    assert "p19" not in ids and "o1.s2" in ids
+    assert "p19" not in ids and "ps2" in ids and not any(i.startswith("o1.") for i in ids)
 
 
 # ---- real git repo with a fake agent ----
@@ -69,7 +69,7 @@ class FakeAgent:
     def __init__(self, mode):
         self.mode, self.calls = mode, 0
 
-    def run(self, prompt, cwd, tools):
+    def run(self, prompt, cwd, tools, extra_dirs=None):
         self.calls += 1
         if self.mode == "stop":
             return ExecResult(True, "can't\nSTOP: Software ID missing")
@@ -88,12 +88,22 @@ def fake_build(repo, target):
     return BUILD_RESULTS.pop(0) if BUILD_RESULTS else (True, "")
 
 
+def _seed_schema(repo, name="Return2290TY2027V1_0.cs"):
+    """Option 1 builds on an existing version of the same tax year, so the repo needs one."""
+    d = repo / "ExpressExcise.Efile.BO" / "IRSSchema"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text("// seed")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "seed schema"], cwd=repo, check=True)
+
+
 def _setup(tmp_path, monkeypatch):
     repo, sha = _repo(tmp_path)
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
     monkeypatch.setattr(settings, "open_in_vscode", False)
     monkeypatch.setattr(settings, "create_pr", False)
     monkeypatch.setattr(orchestrator.builder, "find_msbuild", lambda: "msbuild")
+    monkeypatch.setattr(orchestrator.xsdgen, "find_xsd", lambda: "xsd")
     BUILDS.clear()
     monkeypatch.setattr(orchestrator.builder, "build", fake_build)
     rec = _rec()
@@ -147,15 +157,16 @@ def test_non_empty_non_git_folder_refused(tmp_path, monkeypatch):
 
 def test_empty_folder_is_cloned_and_work_branch_created(tmp_path, monkeypatch):
     src, rec = _setup(tmp_path, monkeypatch)
+    _seed_schema(src)
     monkeypatch.setattr(settings, "repo_url", str(src))
     dest = tmp_path / "fresh" / "ETT"          # does not exist yet
     rec.project_location = str(dest)
-    rec.option, rec.schema_zip_name = RunOption.SCHEMA_RULES, "a.zip"
+    rec.option, rec.schema_zip_name, rec.schema_version = RunOption.SCHEMA_RULES, None, "1.3"
     rec.reference_commit_ids = []
     _one_step(monkeypatch)
     out = orchestrator.execute(rec, lambda r: None, FakeAgent("ok"))
-    assert (dest / ".git").exists() and out.status == RunStatus.IN_REVIEW
-    assert out.branch == "schema-businessrule-changes-form2290-1.0"
+    assert (dest / ".git").exists() and out.status == RunStatus.IN_REVIEW, out.notes
+    assert out.branch == "schema-businessrule-changes-form2290-1.3"
     assert subprocess.run(["git", "branch", "--show-current"], cwd=dest, capture_output=True, text=True).stdout.strip() == out.branch
     assert any("cloning" in n for n in out.notes)
 
@@ -246,3 +257,139 @@ def test_pr_failure_does_not_fail_run(tmp_path, monkeypatch):
     out = orchestrator.execute(rec, lambda r: None, FakeAgent("ok"))
     assert out.status == RunStatus.IN_REVIEW and out.pr_url is None
     assert "Pull request not created" in out.notes[-1]
+
+
+# ---- IRS ZIP is unpacked by the orchestrator, outside the repo ----
+import zipfile
+
+from app.services import unpack
+
+
+def _make_zip(path, files):
+    with zipfile.ZipFile(path, "w") as z:
+        for n, data in files.items():
+            z.writestr(n, data)
+
+
+def test_unpack_handles_nested_zips(tmp_path):
+    inner = tmp_path / "in.zip"
+    _make_zip(inner, {"Return2290.xsd": "<xsd/>"})
+    outer = tmp_path / "out.zip"
+    with zipfile.ZipFile(outer, "w") as z:
+        z.write(inner, "efile2290_2026v1.3.zip")
+        z.writestr("readme.txt", "x")
+    dest = unpack.unpack(outer, tmp_path / "dest")
+    assert (dest / "efile2290_2026v1.3" / "Return2290.xsd").exists()
+    assert not list(dest.rglob("*.zip"))
+
+
+def test_unpack_rejects_path_traversal(tmp_path):
+    z = tmp_path / "bad.zip"
+    _make_zip(z, {"../evil.txt": "x"})
+    with pytest.raises(unpack.UnpackError):
+        unpack.unpack(z, tmp_path / "d")
+
+
+def test_agent_gets_unpacked_zip_folder_not_the_zip(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    (tmp_path / "data" / "uploads").mkdir(parents=True)
+    _make_zip(tmp_path / "data" / "uploads" / "s.zip", {"Return2290.xsd": "<xsd/>"})
+    _seed_schema(repo)
+    rec.option, rec.schema_zip_name, rec.reference_commit_ids, rec.schema_version = RunOption.SCHEMA_RULES, "s.zip", [], "1.3"
+    seen = {}
+
+    def fake_generate(schema_dir, form, out_dir):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"Return{form}.cs").write_text("// generated")
+        return out_dir / f"Return{form}.cs"
+
+    monkeypatch.setattr(orchestrator.xsdgen, "generate", fake_generate)
+
+    class Spy(FakeAgent):
+        def run(self, prompt, cwd, tools, extra_dirs=None):
+            seen.update(prompt=prompt, extra=extra_dirs)
+            return ExecResult(True, "done")
+
+    monkeypatch.setattr(orchestrator, "_work_items", lambda o, p: [
+        {"id": "x1", "title": "t", "detail": "d", "allowed": ["x/**"], "db": None}])
+    orchestrator.execute(rec, lambda r: None, Spy("ok"))
+    schema_dir, gen_dir = seen["extra"]
+    assert (gen_dir / "Return2290.cs").exists() and "Return2290.cs" in seen["prompt"] and "Do not run xsd" in seen["prompt"]
+    assert (schema_dir / "Return2290.xsd").exists() and str(repo) not in str(schema_dir)
+    assert "Return2290.xsd" in seen["prompt"] and "do not unzip" in seen["prompt"]
+
+
+def test_missing_zip_fails_clearly(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    rec.option, rec.schema_zip_name, rec.reference_commit_ids = RunOption.SCHEMA_RULES, "nope.zip", []
+    out = orchestrator.execute(rec, lambda r: None, FakeAgent("ok"))
+    assert out.status == RunStatus.FAILED and "schema ZIP" in out.notes[-1]
+
+
+def test_missing_xsd_exe_is_a_preflight_error(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    rec.option, rec.reference_commit_ids = RunOption.SCHEMA_RULES, []
+    def nope():
+        raise orchestrator.xsdgen.XsdError("xsd.exe not found; install the .NET Framework SDK or set ETT_XSD_PATH")
+    monkeypatch.setattr(orchestrator.xsdgen, "find_xsd", nope)
+    with pytest.raises(orchestrator.PreflightError, match="xsd.exe"):
+        orchestrator.preflight(rec, FakeAgent("ok"))
+
+
+def test_xsd_generation_failure_fails_run(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    (tmp_path / "data" / "uploads").mkdir(parents=True)
+    _make_zip(tmp_path / "data" / "uploads" / "s.zip", {"other.xsd": "<x/>"})
+    rec.option, rec.schema_zip_name, rec.reference_commit_ids = RunOption.SCHEMA_RULES, "s.zip", []
+    monkeypatch.undo() if False else None
+    monkeypatch.setattr(orchestrator.xsdgen, "generate", orchestrator.xsdgen.generate)
+    out = orchestrator.execute(rec, lambda r: None, FakeAgent("ok"))
+    assert out.status == RunStatus.FAILED and "Return2290.xsd not found" in out.notes[-1]
+
+
+# ---- schema helper: the only script the agent may run ----
+def test_helper_is_allowed_only_for_steps_that_use_it():
+    with_tool = orchestrator._tools({"detail": "d", "uses_tool": "normalize_schema"})
+    assert any(t.startswith("Bash(") and "normalize_schema.py" in t for t in with_tool)
+    assert any(t.startswith("PowerShell(") and "normalize_schema.py" in t for t in with_tool)
+    assert "PowerShell(git log:*)" in orchestrator._tools({"detail": "d"})
+    assert not any("normalize_schema.py" in t for t in orchestrator._tools({"detail": "d"}))
+    assert not any(t in ("Bash", "Bash(python:*)") for t in with_tool)
+
+
+def test_normalizer_wraps_namespace_and_converts_only_requested_fields(tmp_path):
+    raw = tmp_path / "raw.cs"
+    raw.write_text("""//header
+using System.Xml.Serialization;
+
+public partial class A {
+    private B[] itemsField;
+    private System.DateTime tsField;
+    private System.DateTime otherField;
+
+    public B[] Items {
+        get { return this.itemsField; }
+    }
+    public System.DateTime Ts {
+        get { return this.tsField; }
+    }
+    public System.DateTime Other {
+        get { return this.otherField; }
+    }
+}
+""", encoding="utf-8")
+    out = tmp_path / "o" / "R.cs"
+    import sys
+    tool = Path(__file__).resolve().parents[1] / "tools" / "normalize_schema.py"
+    p = subprocess.run([sys.executable, str(tool), "normalize", "--input", str(raw), "--output", str(out),
+                        "--namespace", "N.S2026V1_3", "--list-fields", "Items", "--string-fields", "Ts"],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
+    t = out.read_text(encoding="utf-8-sig")
+    assert "namespace N.S2026V1_3" in t and "using System.Collections.Generic;" in t
+    assert "private List<B> itemsField;" in t and "public List<B> Items {" in t
+    assert "public string Ts {" in t and "private string tsField;" in t
+    assert "public System.DateTime Other" in t          # not requested -> untouched
+    bad = subprocess.run([sys.executable, str(tool), "normalize", "--input", str(raw), "--output", str(out),
+                          "--namespace", "N", "--list-fields", "Nope"], capture_output=True, text=True)
+    assert bad.returncode == 2 and "NOT FOUND" in bad.stdout

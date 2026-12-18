@@ -12,13 +12,15 @@ Rules enforced here (not left to the agents):
 - deterministic checks (tests) run after the agents; agents never push or merge
 - database scripts are drafted as files only and never executed
 """
+import sys
 import threading
 from pathlib import Path
 
-from app.core.config import settings
+from app.core.config import BASE_DIR, settings
 from app.models.schemas import (ChangeRecord, CheckResult, RunOption, RunStatus, StepResult,
                                 StepStatus)
 from app.services import build as builder
+from app.services import unpack, versions, xsdgen
 from app.services import gitops, pullrequests, workspace
 from app.services.executors import Executor, get_executor
 from app.services.globs import disallowed
@@ -28,8 +30,17 @@ from app.services.playbooks import load_playbook
 _active: set[str] = set()
 _lock = threading.Lock()
 
-BASE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write",
-              "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)", "Bash(git status:*)"]
+# Vetted helper the schema step may run. The agent may not write or run scripts of its own: headless sessions
+# cannot ask for approval, so every allowed command is listed up front.
+NORMALIZER = f"{Path(sys.executable).as_posix()} {(BASE_DIR / 'tools' / 'normalize_schema.py').as_posix()}"
+
+def _shell_rules(cmd_prefix: str) -> list[str]:
+    """A headless session on Windows uses the PowerShell tool (no Bash tool), elsewhere Bash: allow both."""
+    return [f"Bash({cmd_prefix}:*)", f"PowerShell({cmd_prefix}:*)"]
+
+
+BASE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write"] + [
+    r for c in ("git log", "git show", "git diff", "git status") for r in _shell_rules(c)]
 
 
 class PreflightError(ValueError):
@@ -51,7 +62,7 @@ def _work_items(option: RunOption, pb: dict) -> list[dict]:
     return items
 
 
-def _prompt(rec: ChangeRecord, pb: dict, item: dict, ctx: dict, zip_path: Path | None) -> str:
+def _prompt(rec: ChangeRecord, pb: dict, item: dict, ctx: dict, schema_dir: Path | None, generated: Path | None = None) -> str:
     refs = ", ".join(rec.reference_commit_ids) or "none (use the prior-year file history in git)"
     lines = [
         f"You are a sub-agent of the ETT tax year automator. Playbook: {pb['name']}. Form {rec.form.value}, tax year {ctx['YYYY']}.",
@@ -60,12 +71,30 @@ def _prompt(rec: ChangeRecord, pb: dict, item: dict, ctx: dict, zip_path: Path |
         "Copy last year's change and re-point it to the new year. Do not refactor, fix unrelated things or add steps.",
         "You may ONLY create or edit files matching these patterns:\n" + "\n".join(f"  - {a}" for a in item["allowed"]),
         "Do not commit, push, run database scripts, or touch any other file.",
+        "You cannot write or run scripts of your own and cannot ask for approval. Bash is limited to read-only git commands "
+        "and the helper commands named in this prompt. Use Read/Edit/Write for everything else.",
         "The project is built after your change (MSBuild); the change must compile. Do not run the build yourself.",
         "If the step cannot be done exactly as written, or an input is missing or does not match, change nothing "
         "and end your answer with a line `STOP: <reason>`. Never guess a value (Software IDs, passwords, dates).",
     ]
-    if zip_path:
-        lines.append(f"IRS schema and business rule ZIP: {zip_path}")
+    if schema_dir:
+        lines.append(
+            f"The IRS schema and business rule ZIP was already unpacked for you (do not unzip anything) into:\n  {schema_dir}\n"
+            "Files:\n" + "\n".join(f"  - {f}" for f in unpack.listing(schema_dir)) +
+            "\nRead them from there; you may run `xsd` on them. Write generated files into the repo only.")
+    if item.get("uses_tool") == "normalize_schema":
+        lines.append(
+            "Helper for the mechanical edits (the only script you may run). Run it as one plain command, exactly like this, "
+            "with no pipes, wrappers, `&`, or `$()`:\n"
+            f"  inspect: {NORMALIZER} inspect --input <raw.cs>\n"
+            f"  write:   {NORMALIZER} normalize --input <raw.cs> --output <repo path of the new .cs> --namespace <ns> "
+            "--list-fields A,B --string-fields C,D\n"
+            "Decide the field names by comparing `inspect` output with how last year's schema file in the repo treats the same "
+            "properties (List<T> instead of T[]; string instead of System.DateTime). Do NOT hand-edit the file for these. "
+            "Re-run the tool with a corrected field list if it reports NOT FOUND, then review with Read/Grep.")
+    if generated:
+        lines.append(f"xsd.exe was already run for you; the raw generated class is at:\n  {generated}\n"
+                     "Do not run xsd. Copy it into the repo under the new name and normalise it as the step says.")
     if item.get("db"):
         db = item["db"]
         lines.append(f"Write the SQL as FILES under the allowed sql/ path, with a matching rollback file; target database {db['database']}. "
@@ -75,8 +104,8 @@ def _prompt(rec: ChangeRecord, pb: dict, item: dict, ctx: dict, zip_path: Path |
 
 def _tools(item: dict) -> list[str]:
     tools = list(BASE_TOOLS)
-    if "xsd /c" in item.get("detail", ""):
-        tools.append("Bash(xsd:*)")
+    if item.get("uses_tool") == "normalize_schema":
+        tools += _shell_rules(NORMALIZER)
     return tools
 
 
@@ -93,7 +122,9 @@ def preflight(rec: ChangeRecord, executor: Executor) -> Path | None:
     rec.project_location = str(path)
     try:
         builder.find_msbuild()
-    except builder.BuildToolError as e:
+        if load_playbook(rec.option).get("generate_schema") or rec.option == RunOption.PREFILE:
+            xsdgen.find_xsd()
+    except (builder.BuildToolError, xsdgen.XsdError) as e:
         raise PreflightError(str(e)) from None
     return path
 
@@ -121,9 +152,7 @@ def _execute(rec: ChangeRecord, save, executor: Executor, location: Path | None)
     ctx = context(rec)
     items = _work_items(rec.option, pb)
     setup, bcfg = pb.get("setup", {}), pb.get("build", {})
-    zip_path = (settings.data_dir / "uploads" / rec.schema_zip_name) if rec.schema_zip_name else None
-    if zip_path and not zip_path.exists():
-        zip_path = None
+    schema_dir: Path | None = None
 
     rec.executor = executor.name
     rec.checks = []
@@ -132,6 +161,24 @@ def _execute(rec: ChangeRecord, save, executor: Executor, location: Path | None)
     rec.steps = [StepResult(id=i["id"], title=render(i["title"], ctx)) for i in items]
     rec.status = RunStatus.RUNNING
     save(rec)
+
+    if rec.schema_zip_name and "schema_zip_name" in pb.get("inputs", []):
+        try:
+            schema_dir = unpack.unpack(settings.data_dir / "uploads" / Path(rec.schema_zip_name).name,
+                                       settings.data_dir / "runs" / rec.id / "schema")
+            rec.notes.append(f"Unpacked {rec.schema_zip_name}: {len(unpack.listing(schema_dir, 10**6))} files")
+        except unpack.UnpackError as e:
+            return _fail(rec, save, f"Could not unpack the schema ZIP: {e}")
+        save(rec)
+
+    generated: Path | None = None
+    if schema_dir and pb.get("generate_schema"):
+        try:
+            generated = xsdgen.generate(schema_dir, rec.form.value, settings.data_dir / "runs" / rec.id / "generated")
+            rec.notes.append(f"xsd.exe generated {generated.name} ({generated.stat().st_size // 1024} KB)")
+        except xsdgen.XsdError as e:
+            return _fail(rec, save, str(e))
+        save(rec)
 
     repo: Path | None = None
     target = bcfg.get("project")
@@ -149,11 +196,26 @@ def _execute(rec: ChangeRecord, save, executor: Executor, location: Path | None)
             rec.notes.append("Baseline build of the base branch fails, so changes cannot be verified:\n" + out)
             return _fail(rec, save, f"Build of {setup.get('base_branch') or settings.base_branch} failed before any change")
         rec.notes.append(f"Baseline build passed ({target})")
+        mode = pb.get("schema_reference")
+        if mode:
+            try:
+                ctx.update(versions.resolve(repo, rec.form.value, rec.tax_year, rec.schema_version, mode))
+            except versions.VersionError as e:
+                return _fail(rec, save, str(e))
+            what = "previous version of the same tax year" if mode == "same_year" else "latest schema of the prior tax year"
+            rec.notes.append(f"Building on the {what}: {ctx['PREVFILE']} ({ctx['PREVNS']})")
+            intro = versions.introducing_commit(repo, ctx["PREVFILE"])
+            if intro and intro not in rec.reference_commit_ids:
+                rec.reference_commit_ids.append(intro)
+                rec.notes.append(f"Reference commit added (introduced {ctx['PREVFILE']}): {intro}")
+            for it, res in zip(items, rec.steps):
+                res.title = render(it["title"], ctx)
+            rec.human_steps = [render(h, ctx) for h in pb.get("human_steps", [])]
         save(rec)
     else:
         rec.notes.append(f"Dry run. Would use branch {render(setup.get('branch', ''), ctx)} from "
                          f"{setup.get('base_branch') or settings.base_branch}; project location {rec.project_location or '(not set)'} "
-                         f"would be cloned from {settings.repo_url} if empty; would build {target} after every change.")
+                         f"would be cloned from {settings.repo_url or setup.get('repo_url')} if empty; would build {target} after every change.")
 
     for item, res in zip(items, rec.steps):
         if rec.form.value not in item.get("applies_to", [rec.form.value]):
@@ -162,8 +224,9 @@ def _execute(rec: ChangeRecord, save, executor: Executor, location: Path | None)
             continue
         res.status = StepStatus.RUNNING
         save(rec)
-        prompt = _prompt(rec, pb, item, ctx, zip_path)
-        out = executor.run(prompt, repo, _tools(item))
+        prompt = _prompt(rec, pb, item, ctx, schema_dir, generated)
+        extra = [d for d in (schema_dir, generated.parent if generated else None) if d]
+        out = executor.run(prompt, repo, _tools(item), extra_dirs=extra)
         res.output = out.output[-6000:]
         if not out.ok:
             res.status, rec.status = StepStatus.FAILED, RunStatus.FAILED
@@ -176,7 +239,7 @@ def _execute(rec: ChangeRecord, save, executor: Executor, location: Path | None)
             _discard_all(repo)
             break
         if repo:
-            problem = _verify(rec, res, item, repo, target, prompt, executor)
+            problem = _verify(rec, res, item, repo, target, prompt, executor, extra)
             if problem:
                 _discard_all(repo)
                 res.status, rec.status = StepStatus.FAILED, RunStatus.FAILED
@@ -214,7 +277,7 @@ def _fail(rec: ChangeRecord, save, note: str) -> ChangeRecord:
     return rec
 
 
-def _verify(rec, res, item, repo, target, prompt, executor) -> str | None:
+def _verify(rec, res, item, repo, target, prompt, executor, extra=None) -> str | None:
     """Allowed-files check, then build; lets the agent fix a broken build a bounded number of times.
     Returns a problem description, or None when the work item is clean and builds."""
     for attempt in range(settings.build_fix_attempts + 1):
@@ -234,7 +297,7 @@ def _verify(rec, res, item, repo, target, prompt, executor) -> str | None:
             return f"Step {res.id}: build still failing after {attempt} fix attempt(s); changes discarded.\n{out}"
         fix = executor.run(
             prompt + "\n\nYour change does not compile. Fix ONLY what is needed, within the same allowed files, "
-                     "and keep the step's intent. Build errors:\n" + out, repo, _tools(item))
+                     "and keep the step's intent. Build errors:\n" + out, repo, _tools(item), extra_dirs=extra)
         res.output = (res.output + "\n--- build fix attempt ---\n" + fix.output)[-6000:]
         if not fix.ok:
             return f"Step {res.id}: agent failed while fixing the build.\n{out}"

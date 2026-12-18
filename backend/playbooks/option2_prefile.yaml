@@ -1,6 +1,7 @@
 # Option 2 - Prefile changes for the upcoming tax year (enabled around May).
 # Source: ETT Confluence export - "Prefiling Changes", "Tech KT - Prefiling DB Level Changes",
 #   "Efile Changes", "ETT Web App Changes", "Mobile API / Public API / TSNA Changes", "Prefile Changes - ETT Control".
+# Schema work here is a NEW tax year's first version (year roll), not an incremental version; see Option 1 for that.
 # Placeholders: {YYYY} prefile tax year, {PYYY} prior tax year ({YYYY}-1), {YY-YY+1} e.g. 24-25.
 # Setup (every option): the system asks for the inputs below, then
 #   1. project_location empty or missing -> git clone {repo_url}; existing git repo -> must be clean
@@ -8,21 +9,26 @@
 #   3. open the project in VS Code for the follow-up edits
 #   4. build before the first step and after EVERY change; a broken build gets bounded agent fix attempts
 name: option2-prefile
-version: 2
+version: 3
 inputs: [form, tax_year, reference_commit_id, schema_zip_name, schema_version, project_location]
 setup:
   repo_url: https://github.com/bestpass/ExpressTruckTax.git
   base_branch: develop
   branch: "prefile-changes-form{FORM}-{YYYY}"                    # e.g. prefile-changes-form2290-2027
   open_project: ExpressExcise.Efile.Web
+generate_schema: true     # included Option 1 schema work needs the generated class too
 build:
   project: ExpressExcise.Solution.sln
   after_every_change: true
 reference_commit: user_supplied           # commit that holds all prefile changes (e.g. 807f6989, 3e591703, d73bdf2e)
-includes_playbook: option1-schema-and-business-rules   # schema and rules from the ZIP are applied first, as separate work item
+schema_reference: prior_year   # the new tax year's FIRST schema version is built on the latest version of the prior tax year
 excluded: [tax_year_flip]                 # no switch of current year, no removal of prefile flags
 
 allowed_files:
+  - "ExpressExcise.Efile.BO/**/IRSSchema/**"
+  - "ExpressExcise.Efile.BO/ExpressExcise.Efile.BO.csproj"
+  - "ExpressExcise.Efile.Core/BLL/**"
+  - "ExpressExcise.Efile.Web/Web.config"
   - "ExpressExcise.Solution/**/ExpressExcise.Services/PDFGeneration/**"
   - "ExpressExcise.Solution/**/ExpressExcise.Services/Utilities/Constants.cs"
   - "ExpressExcise.Solution/**/ExpressExcise.Services/TaxAudit/**"
@@ -130,10 +136,44 @@ steps:
     area: config
     title: "Draft config change list"
     detail: "List every web.config key changed above, per application, for the deployment checklist."
-  - id: p19
-    area: schema
-    title: "Schema and business rules"
-    detail: "Run the Option 1 playbook on the supplied ZIP as a separate work item."
+  - id: ps1
+    title: "Check the unpacked IRS schema ZIP"
+    detail: "The orchestrator already unpacked the ZIP outside the repo (path and file list are in this prompt). Do not unzip anything. Confirm the XSDs are for form {FORM} and version {SCHEMAVER}; if not, STOP."
+  - id: ps2
+    title: "Place the generated schema class in the repo"
+    detail: "The orchestrator already ran `xsd /c Return{FORM}.xsd`; the raw path is in this prompt. Do not run xsd or copy by hand. Use the helper `normalize` with no field lists to write Return{FORM}TY{YYYY}{VER}.cs in the Efile IRSSchema folder, namespace ExpressExcise.Efile.BO.IRS{FORM}Schema{YYYY}{VER}."
+    uses_tool: normalize_schema
+  - id: ps3
+    title: "Normalise the schema class to match last year's file"
+    detail: "Run the helper `inspect` on the raw file and compare with {PREVFILE} (latest schema of the prior tax year) and its `git log`: decide which arrays became List<T> and which System.DateTime properties are string. Re-run `normalize` with those --list-fields and --string-fields."
+    uses_tool: normalize_schema
+  - id: ps4
+    title: "Add the business validation file"
+    detail: "Copy Form{FORM}_TY{PYYY}Validations.cs to Form{FORM}_TY{YYYY}Validations.cs under Efile.Core/BLL/BusinessValidations and re-point year references."
+  - id: ps5
+    title: "Add the convert-to-IRS-schema class"
+    detail: "Copy the prior-year Convert{FORM}IRSSchema class under Efile.Core/BLL/IRSSchema and re-point it to the new schema namespace."
+  - id: ps6
+    title: "Update the convert, status and validation BLL classes"
+    detail: "Add the new tax year branch in ConvertToIRSXMLBLL.cs, ConvertToAppXMLBLL.cs, ChangeAppStatusBLL.cs and BusinessValidationBLL.cs, copying the prior-year branch."
+  - id: ps7
+    title: "Add the tax year constant"
+    detail: "Add the current tax year constant (TY{YYYY}) in the Utility Constants file."
+  - id: ps8
+    title: "Update the name control lookup"
+    detail: "Add the new tax year branch in ErrorReturnsBLL.GetNameControl(), reading Filer.BusinessNameControlTxt from the new schema's Return type."
+  - id: ps9
+    title: "Register any new service classes"
+    detail: "If a new services class was added, inject it in IServices."
+  - id: ps10
+    title: "Add config entries"
+    detail: "Add SoftwareId_{FORM}_TY{YYYY} (value left as placeholder, see human_steps) and Form{FORM}TY{YYYY}SchemaLocation (XSD path for IRS schema validation) to the Efile web.config. Update SoftwareVersion_{FORM} if the ZIP states a new schema version."
+  - id: ps11
+    title: "Apply business rules"
+    detail: "Filter the rules file to status New, Disabled or Deleted. Apply each in the business validation code, one test case per rule ID (pass and fail case)."
+  - id: ps12
+    title: "Tests"
+    detail: "Schema validation sample against the new XSD, one test per changed rule ID, and a name-control test for the new year."
 
 db_script:
   database: ExpressTruckTaxDB

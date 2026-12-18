@@ -1,28 +1,36 @@
-# Option 1 - Schema and business rule changes only.
-# Source: ETT Confluence export, "Tech KT - Form 2290/8849 Schema Changes" (reference commits 0b12f061 for 2290, 161063a8 for 8849),
-#         "Tax Year Change - Points" (business rule filtering), "Efile Web Config Details".
-# Placeholders: {YYYY} new tax year, {PYYY} prior tax year, {FORM} 2290 or 8849, {VER} schema version e.g. V1_0.
+# Option 1 - Incremental schema and business rule changes for the CURRENT tax year.
+# Scope: the IRS publishes a new VERSION of the schema and business rules inside a tax year that is already in the
+# repo (e.g. TY2026 v1.0 exists, the IRS sends v1.3). The new version is built on top of the latest EARLIER version of
+# the same tax year: the orchestrator finds it in the repo (IRS{FORM}Schema{YYYY}V1_0 -> {PREVFILE}) and its history is the pattern.
+# It is NOT a tax year roll: no new tax year constant, no new validation or convert class, no prefile, no database.
+# Pattern commits in the repo: 244ca82413 (2025 v2.0) and 7a14f956fc (2025 v3.0).
+# Placeholders: {YYYY} current tax year, {FORM}, {VER}/{SCHEMAVER} new version (V1_3 / 1.3),
+#   {PREVFILE} {PREVVER} {PREVSCHEMAVER} {PREVNS} the previous version of the same tax year (resolved from the repo).
 # Setup (every option): the system asks for the inputs below, then
 #   1. project_location empty or missing -> git clone {repo_url}; existing git repo -> must be clean
 #   2. check out {base_branch} (and fast-forward it), create the work branch
 #   3. open the project in VS Code for the follow-up edits
 #   4. build before the first step and after EVERY change; a broken build gets bounded agent fix attempts
 name: option1-schema-and-business-rules
-version: 2
+version: 3
+scope: incremental-version-of-current-tax-year
 inputs: [form, tax_year, schema_zip_name, schema_version, project_location]
 setup:
   repo_url: https://github.com/bestpass/ExpressTruckTax.git
   base_branch: develop
-  branch: "schema-businessrule-changes-form{FORM}-{SCHEMAVER}"   # e.g. schema-businessrule-changes-form2290-1.0
+  branch: "schema-businessrule-changes-form{FORM}-{SCHEMAVER}"   # e.g. schema-businessrule-changes-form2290-1.3
   open_project: ExpressExcise.Efile.Web                          # opened in VS Code for further schema and rule changes
+generate_schema: true       # orchestrator runs xsd.exe on Return{FORM}.xsd before the agents start
+schema_reference: same_year # orchestrator resolves the previous version of the same tax year from the repo before step 1
 build:
   project: ExpressExcise.Efile.Web/ExpressExcise.Efile.Web.csproj
   after_every_change: true
-reference_commit: form_prior_year        # the form's prior-year schema commit (registry: change_type=schema)
-excluded: [prefile, tax_year, database]  # no prefile, tax year or database changes in this option
+reference_commit: previous_version_commit   # the commit that introduced the previous version file, found by the orchestrator
+excluded: [new_tax_year, prefile, tax_year, database]
 
 allowed_files:                           # anything changed outside this list fails the run
   - "ExpressExcise.Efile.BO/**/IRSSchema/**"
+  - "ExpressExcise.Efile.BO/ExpressExcise.Efile.BO.csproj"
   - "ExpressExcise.Efile.Core/BLL/BusinessValidations/**"
   - "ExpressExcise.Efile.Core/BLL/IRSSchema/**"
   - "ExpressExcise.Efile.Core/BLL/ConvertToIRSXMLBLL.cs"
@@ -30,62 +38,55 @@ allowed_files:                           # anything changed outside this list fa
   - "ExpressExcise.Efile.Core/BLL/ChangeAppStatusBLL.cs"
   - "ExpressExcise.Efile.Core/BLL/BusinessValidationBLL.cs"
   - "ExpressExcise.Efile.Core/BLL/ErrorReturnsBLL.cs"
-  - "ExpressExcise.Efile.*/**/Utility/Constants.cs"
-  - "ExpressExcise.Efile.*/**/IServices*"
   - "ExpressExcise.Efile.Web/Web.config"
   - "**/Tests/**"
 
 steps:
   - id: s1
-    title: Unpack IRS schema ZIP
-    detail: Extract the ZIP supplied by the user (schema XSDs plus business rules file). Stop if the form in the ZIP does not match the chosen form.
+    title: Check the unpacked IRS schema ZIP against the previous version
+    detail: "The orchestrator already unpacked the ZIP (including the nested schema and business rule ZIPs) outside the repo; its path and file list are in this prompt, and the IRS ships `Diffs*` HTML files that show exactly what changed from the IRS's previous version. Do not unzip anything. Confirm the XSDs are for form {FORM}, tax year {YYYY} and version {SCHEMAVER}; if not, STOP. The previous version in the repo is {PREVVER} ({PREVFILE}). Read the Diffs HTML and the business rules CSV and write a short list of what changed, as the first lines of your answer."
   - id: s2
-    title: Generate the schema class
-    detail: "Run `xsd /c Return{FORM}.xsd`; rename Return{FORM}.cs to Return{FORM}TY{YYYY}{VER}.cs (schema version {SCHEMAVER}) and move it to the Efile IRSSchema folder."
+    title: Place the new version of the schema class in the repo
+    uses_tool: normalize_schema
+    detail: "The orchestrator already ran `xsd /c Return{FORM}.xsd`; the raw Return{FORM}.cs path is in this prompt. Do not run xsd and do not copy by hand. Use the helper `normalize` with no field lists to write Return{FORM}TY{YYYY}{VER}.cs next to {PREVFILE} (same folder), namespace ExpressExcise.Efile.BO.IRS{FORM}Schema{YYYY}{VER} (the previous version uses {PREVNS}). The previous version file STAYS; do not delete or edit it."
   - id: s3
-    title: Normalise the generated class to match last year's file
-    detail: Convert all array fields to List<T>, convert the date fields that last year's file keeps as string, and add the namespace exactly as in the prior-year schema file. Use `git log` of Return{FORM}TY{PYYY}{VER}.cs and replay its history as the pattern.
+    title: Normalise the new version to match the previous version
+    uses_tool: normalize_schema
+    detail: "Run the helper `inspect` on the raw file and compare with the previous version {PREVFILE} (and `git log -p` of it): decide which array properties became List<T> and which System.DateTime properties are string there. Re-run the helper `normalize` (same raw input, same output path) with those --list-fields and --string-fields. Elements the IRS added or removed in the Diffs stay as generated. Anything else, fix with Edit."
   - id: s4
-    title: Add the business validation file
-    detail: Copy Form{FORM}_TY{PYYY}Validations.cs to Form{FORM}_TY{YYYY}Validations.cs under Efile.Core/BLL/BusinessValidations and re-point year references.
+    title: Include the new class in the BO project
+    detail: "Add `<Compile Include=\"IRSSchema\\Return{FORM}TY{YYYY}{VER}.cs\" />` to ExpressExcise.Efile.BO/ExpressExcise.Efile.BO.csproj next to the previous version's entry (old-style project: a file that is not listed is not built)."
   - id: s5
-    title: Add the convert-to-IRS-schema class
-    detail: Copy the prior-year Convert{FORM}IRSSchema class under Efile.Core/BLL/IRSSchema and re-point it to the new schema namespace.
+    title: Re-point the convert classes to the new version
+    detail: "In place, in the existing Convert{FORM}IRSSchema_TY{YYYY}.cs and any variant for the same tax year (for example the Amendment one under BLL/IRSSchema): change `using`/qualified references from {PREVNS} to ExpressExcise.Efile.BO.IRS{FORM}Schema{YYYY}{VER}, and map elements the IRS added, changed (type, array to list) or removed according to the Diffs. Do NOT create a new Convert class and do not change other tax years."
   - id: s6
-    title: Update the convert, status and validation BLL classes
-    detail: Add the new tax year branch in ConvertToIRSXMLBLL.cs, ConvertToAppXMLBLL.cs, ChangeAppStatusBLL.cs and BusinessValidationBLL.cs, copying the prior-year branch.
+    title: Re-point the BLL classes to the new version
+    detail: "In place: BusinessValidationBLL.cs and ErrorReturnsBLL.cs (GetNameControl) and, where they reference the version-specific namespace, ConvertToIRSXMLBLL.cs, ConvertToAppXMLBLL.cs and ChangeAppStatusBLL.cs. Change only the tax year {YYYY} branches from {PREVNS} to the new namespace; leave other tax years alone."
   - id: s7
-    title: Add the tax year constant
-    detail: Add the current tax year constant (TY{YYYY}) in the Utility Constants file.
+    title: Apply the business rule changes
+    detail: "Read the business rules CSV from the unpacked ZIP; keep only rows whose status is New, Disabled or Deleted relative to the IRS's previous version. In place, edit the existing Form{FORM}_TY{YYYY}Validations.cs (and its Amendment variant, if the rule applies to amendments): add New rules, switch off Disabled rules, remove Deleted rules, and re-point any use of the schema types to the new version. One test case per changed rule ID (pass and fail). Do not create a new validations file."
   - id: s8
-    title: Update the name control lookup
-    detail: "Add the new tax year branch in ErrorReturnsBLL.GetNameControl(), reading Filer.BusinessNameControlTxt from the new schema's Return type."
+    title: Update the schema version and schema location config
+    detail: "In ExpressExcise.Efile.Web/Web.config: SoftwareVersion_{FORM} to the new version (written as V{SCHEMAVER}, e.g. V1.3) and Form{FORM}TY{YYYY}SchemaLocation to the folder of the new schema (same pattern as now, with {YYYY}v{SCHEMAVER} instead of the previous version's folder). Do NOT change SoftwareId_{FORM}_TY{YYYY} (see human_steps) or TaxYear/UseAdvanceFiling."
   - id: s9
-    title: Register any new service classes
-    detail: If a new services class was added, inject it in IServices.
-  - id: s10
-    title: Add config entries
-    detail: "Add SoftwareId_{FORM}_TY{YYYY} (value left as placeholder, see human_steps) and Form{FORM}TY{YYYY}SchemaLocation (XSD path for IRS schema validation) to the Efile web.config. Update SoftwareVersion_{FORM} if the ZIP states a new schema version."
-  - id: s11
-    title: Apply business rules
-    detail: Filter the rules file to status New, Disabled or Deleted. Apply each in the business validation code, one test case per rule ID (pass and fail case).
-  - id: s12
     title: Form 8849 only - supported tax years
-    detail: "Roll the supported tax year list (e.g. 2019-2023 becomes 2020-2024) when the change lands in January."
+    detail: "Roll the supported tax year list (e.g. 2019-2023 becomes 2020-2024) only when the change lands in January."
     applies_to: ["8849"]
-  - id: s13
+  - id: s10
     title: Tests
-    detail: Schema validation sample against the new XSD, one test per changed rule ID, and a name-control test for the new year.
+    detail: Schema validation sample against the new XSD, one test per changed rule ID, and a name-control test for the new version.
 
 human_steps:                             # never automated; listed in the PR description
-  - Software ID for the new schema comes from the IRS e-services account (Bestpass William/Joe). Do not invent a value.
-  - Review normalisation that departs from last year's template.
+  - "Copy the unpacked schema folder to the server location the new SchemaLocation setting points to (the IRS XSDs must exist there)."
+  - Software ID is per tax year and form and comes from the IRS e-services account (Bestpass William/Joe). Confirm the new version is covered by the existing ID; do not invent a value.
+  - Review normalisation that departs from the previous version's file (List<T> and string choices).
   - Review rules whose logic changed, not only their text.
   - "Form 8849: the latest schema may be used to file prior-year returns, confirm with SME."
-  - ATS scenarios are submitted separately after the IRS opens the submission window.
+  - ATS scenarios for the new version are submitted separately after the IRS opens the submission window.
 
 checks:
   - build succeeds
   - existing regression suite passes
   - new schema validates the supplied sample XML against the XSD
+  - the previous version's file is unchanged
   - changed files are all inside allowed_files

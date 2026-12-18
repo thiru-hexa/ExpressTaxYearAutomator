@@ -23,10 +23,11 @@ class Settings(BaseSettings):
 
 
     # Workspace (project location bootstrap) and build
-    repo_url: str = "https://github.com/bestpass/ExpressTruckTax.git"
+    repo_url: str | None = None        # ETT_REPO_URL overrides the playbook's repo_url (default: bestpass/ExpressTruckTax)
     base_branch: str = "develop"
     open_in_vscode: bool = True
     code_bin: str = "code"
+    xsd_path: str | None = None        # auto-detected in the Windows SDK when empty
     msbuild_path: str | None = None    # auto-detected with vswhere when empty
     build_fix_attempts: int = 2        # times the agent may fix a broken build before the run fails
     build_timeout_seconds: int = 1800

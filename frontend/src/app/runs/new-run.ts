@@ -16,7 +16,7 @@ import { Api, OptionInfo } from './api';
     <label>Form
       <select [(ngModel)]="form"><option>2290</option><option>8849</option><option>2290A</option></select>
     </label>
-    @if (needs('tax_year')) { <label>Tax year <input type="number" [(ngModel)]="taxYear" /></label> }
+    @if (needs('tax_year')) { <label>{{ option() === 1 ? 'Current tax year (the year the new version belongs to)' : 'Tax year' }} <input type="number" [(ngModel)]="taxYear" /></label> }
     @if (needs('reference_commit_id')) { <label>Reference commit ID <input [(ngModel)]="commit" /></label> }
     @if (needs('schema_zip_name')) { <label>Schema &amp; business rule ZIP <input type="file" (change)="onZip($any($event.target).files?.[0])" /></label> }
     @if (needs('schema_version')) { <label>Schema version <input [(ngModel)]="schemaVersion" placeholder="e.g. 1.0 or V1_0" /></label> }

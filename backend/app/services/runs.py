@@ -12,7 +12,7 @@ class InputError(ValueError):
 
 
 OPTIONS_INFO = {
-    RunOption.SCHEMA_RULES: ("Schema and business rule changes only",
+    RunOption.SCHEMA_RULES: ("Schema and business rule changes: new version of the current tax year",
                              ["form", "tax_year", "schema_zip_name", "schema_version", "project_location"], "form_prior_year"),
     RunOption.PREFILE: ("Prefile changes for the upcoming tax year",
                         ["form", "tax_year", "reference_commit_id", "schema_zip_name", "schema_version", "project_location"], "user"),

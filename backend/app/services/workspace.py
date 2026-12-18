@@ -8,6 +8,9 @@ from app.models.schemas import ChangeRecord
 from app.services import gitops
 
 
+DEFAULT_REPO_URL = "https://github.com/bestpass/ExpressTruckTax.git"
+
+
 class WorkspaceError(ValueError):
     pass
 
@@ -30,7 +33,7 @@ def is_empty(p: Path) -> bool:
 def prepare(rec: ChangeRecord, setup: dict, ctx: dict, render) -> Path:
     """Returns the repo path with the work branch checked out. Raises WorkspaceError."""
     repo = validate_location(rec.project_location)
-    url = setup.get("repo_url") or settings.repo_url
+    url = settings.repo_url or setup.get("repo_url") or DEFAULT_REPO_URL
     base = setup.get("base_branch") or settings.base_branch
     try:
         if is_empty(repo):
