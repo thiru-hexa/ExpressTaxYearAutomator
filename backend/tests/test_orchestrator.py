@@ -393,3 +393,30 @@ public partial class A {
     bad = subprocess.run([sys.executable, str(tool), "normalize", "--input", str(raw), "--output", str(out),
                           "--namespace", "N", "--list-fields", "Nope"], capture_output=True, text=True)
     assert bad.returncode == 2 and "NOT FOUND" in bad.stdout
+
+
+def test_normalizer_converts_jagged_arrays_to_flat_lists(tmp_path):
+    import sys
+    raw = tmp_path / "raw.cs"
+    raw.write_text("""using System.Xml.Serialization;
+
+public partial class SuspendedVINInfoType {
+    private VINDetail[][] suspendedVINInfoField;
+
+    [System.Xml.Serialization.XmlArrayItemAttribute("VINDetail", typeof(VINDetail), IsNullable=false)]
+    public VINDetail[][] SuspendedVINInfo {
+        get { return this.suspendedVINInfoField; }
+        set { this.suspendedVINInfoField = value; }
+    }
+}
+""", encoding="utf-8")
+    tool = Path(__file__).resolve().parents[1] / "tools" / "normalize_schema.py"
+    ins = subprocess.run([sys.executable, str(tool), "inspect", "--input", str(raw)], capture_output=True, text=True)
+    assert "VINDetail[][] (jagged" in ins.stdout
+    out = tmp_path / "o.cs"
+    p = subprocess.run([sys.executable, str(tool), "normalize", "--input", str(raw), "--output", str(out),
+                        "--namespace", "N", "--list-fields", "SuspendedVINInfo"], capture_output=True, text=True)
+    assert p.returncode == 0 and "from jagged array" in p.stdout, p.stdout
+    t = out.read_text(encoding="utf-8-sig")
+    assert "private List<VINDetail> suspendedVINInfoField;" in t and "public List<VINDetail> SuspendedVINInfo {" in t
+    assert "[][]" not in t and 'XmlArrayItemAttribute("VINDetail"' in t      # attribute kept as last year's file has it

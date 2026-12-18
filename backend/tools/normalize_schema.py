@@ -7,7 +7,10 @@ mechanical edits, so the agent never needs permission to run its own scripts. St
   normalize: normalize_schema.py normalize --input RAW.cs --output OUT.cs --namespace NS
                  [--list-fields A,B] [--string-fields C,D]
 
---list-fields    property names whose array type T[] becomes List<T> (property and backing field)
+--list-fields    property names whose array type T[] becomes List<T> (property and backing field).
+                 A jagged array T[][] (xsd.exe output for an element wrapper with a repeating child, e.g.
+                 SuspendedVINInfo) also becomes a flat List<T>, as in the team's schema files; its
+                 XmlArrayItem attributes are kept unchanged.
 --string-fields  property names whose System.DateTime type becomes string (property and backing field)
 Properties are matched by name inside any class; every match is converted and reported.
 """
@@ -16,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-ARRAY_PROP = re.compile(r"^(\s*)public ([\w.]+)\[\] (\w+)\s*(\{?)\s*$")
+ARRAY_PROP = re.compile(r"^(\s*)public ([\w.]+)((?:\[\])+) (\w+)\s*(\{?)\s*$")
 DATE_PROP = re.compile(r"^(\s*)public System\.DateTime (\w+)\s*(\{?)\s*$")
 
 
@@ -32,7 +35,8 @@ def inspect(text: str) -> None:
             cls = m.group(1)
         a = ARRAY_PROP.match(line)
         if a:
-            print(f"array   {cls}.{a.group(3)}  {a.group(2)}[]")
+            jagged = " (jagged, becomes a flat List)" if a.group(3) == "[][]" else ""
+            print(f"array   {cls}.{a.group(4)}  {a.group(2)}{a.group(3)}{jagged}")
         d = DATE_PROP.match(line)
         if d:
             print(f"date    {cls}.{d.group(2)}  System.DateTime")
@@ -43,9 +47,9 @@ def convert(text: str, list_fields: set[str], string_fields: set[str]) -> tuple[
     out = []
     for line in text.splitlines():
         a = ARRAY_PROP.match(line)
-        if a and a.group(3) in list_fields:
-            line = f"{a.group(1)}public List<{a.group(2)}> {a.group(3)}{(' ' + a.group(4)) if a.group(4) else ''}"
-            report.append(f"List<{a.group(2)}> {a.group(3)}")
+        if a and a.group(4) in list_fields:
+            line = f"{a.group(1)}public List<{a.group(2)}> {a.group(4)}{(' ' + a.group(5)) if a.group(5) else ''}"
+            report.append(f"List<{a.group(2)}> {a.group(4)}" + (" (from jagged array)" if a.group(3) == "[][]" else ""))
         d = DATE_PROP.match(line)
         if d and d.group(2) in string_fields:
             line = f"{d.group(1)}public string {d.group(2)}{(' ' + d.group(3)) if d.group(3) else ''}"
@@ -53,7 +57,7 @@ def convert(text: str, list_fields: set[str], string_fields: set[str]) -> tuple[
         out.append(line)
     text = "\n".join(out)
     for name in list_fields:
-        text = re.sub(rf"private ([\w.]+)\[\] {backing(name)};", rf"private List<\1> {backing(name)};", text)
+        text = re.sub(rf"private ([\w.]+)(?:\[\])+ {backing(name)};", rf"private List<\1> {backing(name)};", text)
     for name in string_fields:
         text = re.sub(rf"private System\.DateTime {backing(name)};", f"private string {backing(name)};", text)
     return text, report
@@ -89,7 +93,8 @@ def main() -> int:
     lf = {x.strip() for x in a.list_fields.split(",") if x.strip()}
     sf = {x.strip() for x in a.string_fields.split(",") if x.strip()}
     text, report = convert(raw, lf, sf)
-    missing = [n for n in lf | sf if not any(n in r.split()[-1:] for r in report)]
+    done = {r.split()[1] for r in report}
+    missing = [n for n in lf | sf if n not in done]
     text = wrap_namespace(text, a.namespace)
     Path(a.output).parent.mkdir(parents=True, exist_ok=True)
     Path(a.output).write_text(text, encoding="utf-8-sig", newline="\r\n")

@@ -52,7 +52,7 @@ steps:
   - id: s3
     title: Normalise the new version to match the previous version
     uses_tool: normalize_schema
-    detail: "Run the helper `inspect` on the raw file and compare with the previous version {PREVFILE} (and `git log -p` of it): decide which array properties became List<T> and which System.DateTime properties are string there. Re-run the helper `normalize` (same raw input, same output path) with those --list-fields and --string-fields. Elements the IRS added or removed in the Diffs stay as generated. Anything else, fix with Edit."
+    detail: "Run the helper `inspect` on the raw file and compare with the previous version {PREVFILE} (and `git log -p` of it): decide which array properties became List<T> and which System.DateTime properties are string there. Re-run the helper `normalize` (same raw input, same output path) with those --list-fields and --string-fields. `inspect` also marks jagged arrays (T[][]); list them in --list-fields too if the previous file has them as a flat List<T> (it does for SuspendedVINInfo, StmtInSupportOfSuspensionInfo, CreditsAmountInfo). Elements the IRS added or removed in the Diffs stay as generated. Anything else, fix with Edit."
   - id: s4
     title: Include the new class in the BO project
     detail: "Add `<Compile Include=\"IRSSchema\\Return{FORM}TY{YYYY}{VER}.cs\" />` to ExpressExcise.Efile.BO/ExpressExcise.Efile.BO.csproj next to the previous version's entry (old-style project: a file that is not listed is not built)."

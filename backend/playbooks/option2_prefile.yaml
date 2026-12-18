@@ -145,7 +145,7 @@ steps:
     uses_tool: normalize_schema
   - id: ps3
     title: "Normalise the schema class to match last year's file"
-    detail: "Run the helper `inspect` on the raw file and compare with {PREVFILE} (latest schema of the prior tax year) and its `git log`: decide which arrays became List<T> and which System.DateTime properties are string. Re-run `normalize` with those --list-fields and --string-fields."
+    detail: "Run the helper `inspect` on the raw file and compare with {PREVFILE} (latest schema of the prior tax year) and its `git log`: decide which arrays became List<T> and which System.DateTime properties are string. Re-run `normalize` with those --list-fields and --string-fields. `inspect` also marks jagged arrays (T[][]); list them in --list-fields too if the previous file has them as a flat List<T> (it does for SuspendedVINInfo, StmtInSupportOfSuspensionInfo, CreditsAmountInfo)."
     uses_tool: normalize_schema
   - id: ps4
     title: "Add the business validation file"
