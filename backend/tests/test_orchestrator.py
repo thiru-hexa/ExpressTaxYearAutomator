@@ -119,3 +119,54 @@ def test_dirty_repo_refused(tmp_path, monkeypatch):
     (repo / "dirty.txt").write_text("x")
     with pytest.raises(orchestrator.PreflightError):
         orchestrator.preflight(rec, FakeAgent("ok"))
+
+
+# ---- pull request after a run ----
+from app.services import pullrequests
+
+
+def test_parse_github_remote():
+    assert pullrequests.parse_github_remote("https://github.com/o/r.git") == ("o", "r")
+    assert pullrequests.parse_github_remote("git@github.com:o/r.git") == ("o", "r")
+    assert pullrequests.parse_github_remote("https://user@github.com/o/r") == ("o", "r")
+    with pytest.raises(pullrequests.PullRequestError):
+        pullrequests.parse_github_remote("https://gitlab.com/o/r.git")
+
+
+def _one_step(monkeypatch):
+    monkeypatch.setattr(orchestrator, "_work_items", lambda o, p: [
+        {"id": "x1", "title": "t", "detail": "d", "allowed": ["ExpressExcise.Web.App/Web.config"], "db": None}])
+
+
+def test_pr_opened_after_successful_run(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    _one_step(monkeypatch)
+    subprocess.run(["git", "remote", "add", "origin", str(tmp_path / "remote.git")], cwd=repo, check=True)
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "remote.git")], check=True)
+    calls = []
+    monkeypatch.setattr(settings, "github_token", "x")
+    monkeypatch.setattr(pullrequests, "parse_github_remote", lambda u: ("o", "r"))
+    monkeypatch.setattr(pullrequests, "_api", lambda m, p, b=None: calls.append((m, p, b)) or ([] if m == "GET" else {"html_url": "https://github.com/o/r/pull/7"}))
+    out = orchestrator.execute(rec, lambda r: None, FakeAgent("ok"))
+    assert out.status == RunStatus.IN_REVIEW and out.pr_url.endswith("/pull/7")
+    post = [c for c in calls if c[0] == "POST"][0][2]
+    assert post["head"] == out.branch and post["base"] == "main" and post["draft"] is True
+    assert "Reference-Commits" not in post["body"] and "x1" in post["body"]
+    # branch really was pushed
+    assert out.branch in subprocess.run(["git", "branch"], cwd=tmp_path / "remote.git", capture_output=True, text=True).stdout
+
+
+def test_failed_run_gets_no_pr(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    _one_step(monkeypatch)
+    monkeypatch.setattr(pullrequests, "_api", lambda *a, **k: pytest.fail("must not call GitHub"))
+    out = orchestrator.execute(rec, lambda r: None, FakeAgent("bad"))
+    assert out.status == RunStatus.FAILED and out.pr_url is None
+
+
+def test_pr_failure_does_not_fail_run(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    _one_step(monkeypatch)  # no remote configured -> push fails
+    out = orchestrator.execute(rec, lambda r: None, FakeAgent("ok"))
+    assert out.status == RunStatus.IN_REVIEW and out.pr_url is None
+    assert "Pull request not created" in out.notes[-1]

@@ -22,4 +22,11 @@ class Settings(BaseSettings):
     check_commands: list[str] = []     # deterministic checks, e.g. ["dotnet build", "dotnet test"]
 
 
+    # Pull requests (opened after a run reaches in_review)
+    create_pr: bool = True
+    pr_draft: bool = True
+    git_remote: str = "origin"
+    github_token: str | None = None    # ETT_GITHUB_TOKEN
+
+
 settings = Settings()

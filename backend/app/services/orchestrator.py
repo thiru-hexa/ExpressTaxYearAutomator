@@ -15,7 +15,7 @@ from pathlib import Path
 from app.core.config import settings
 from app.models.schemas import (ChangeRecord, CheckResult, RunOption, RunStatus, StepResult,
                                 StepStatus)
-from app.services import gitops
+from app.services import gitops, pullrequests
 from app.services.executors import Executor, get_executor
 from app.services.globs import disallowed
 from app.services.placeholders import context, render
@@ -124,6 +124,8 @@ def _execute(rec: ChangeRecord, save, executor: Executor, repo: Path | None) -> 
     rec.status = RunStatus.RUNNING
     if repo:
         rec.branch = f"ett/{rec.id}-{pb['name']}"
+        if not rec.base_branch:
+            rec.base_branch = gitops.git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
         gitops.git(repo, "checkout", "-B", rec.branch)
     save(rec)
 
@@ -171,6 +173,11 @@ def _execute(rec: ChangeRecord, save, executor: Executor, repo: Path | None) -> 
         elif not repo:
             rec.notes.append("Dry run: plan and prompts recorded, no code changed. Status stays ready.")
         rec.pr_description_file = _write_pr_description(rec, pb)
+        if rec.status == RunStatus.IN_REVIEW and settings.create_pr:
+            try:
+                rec.pr_url = pullrequests.open_pull_request(rec, repo)
+            except (pullrequests.PullRequestError, gitops.GitError) as e:
+                rec.notes.append(f"Pull request not created: {e}. Retry with POST /api/runs/{rec.id}/pull-request")
     save(rec)
     return rec
 

@@ -1,7 +1,10 @@
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 
 from app.models.schemas import ChangeRecord, OptionInfo, RunCreate, RunOption
-from app.services import orchestrator, runs
+from pathlib import Path
+
+from app.core.config import settings
+from app.services import orchestrator, pullrequests, runs
 from app.services.executors import get_executor
 from app.services.placeholders import PlaceholderError
 from app.services.playbooks import load_playbook
@@ -79,4 +82,22 @@ def execute_run(run_id: str, background: BackgroundTasks, executor: str | None =
             runs.save_run(r)
 
     background.add_task(job)
+    return rec
+
+
+@router.post("/runs/{run_id}/pull-request", response_model=ChangeRecord)
+def open_pull_request(run_id: str):
+    """Push the work branch and open the PR (also used to retry after a failure)."""
+    rec = runs.get_run(run_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if rec.status.value != "in_review":
+        raise HTTPException(status_code=422, detail="Only runs in review (all steps and checks passed) get a pull request")
+    if not settings.target_repo:
+        raise HTTPException(status_code=422, detail="ETT_TARGET_REPO is not set")
+    try:
+        rec.pr_url = pullrequests.open_pull_request(rec, Path(settings.target_repo))
+    except (pullrequests.PullRequestError, orchestrator.gitops.GitError) as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    runs.save_run(rec)
     return rec

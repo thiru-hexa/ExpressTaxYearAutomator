@@ -20,6 +20,8 @@ import { Api, ChangeRecord } from './api';
           <tr><td colspan="7" class="detail">
             <p class="meta">Executor: {{ r.executor ?? '-' }} · Branch: {{ r.branch ?? '-' }}
               @if (r.pr_description_file) { · PR description: {{ r.pr_description_file }} }</p>
+            @if (r.pr_url) { <p><b>Pull request:</b> <a [href]="r.pr_url" target="_blank">{{ r.pr_url }}</a></p> }
+            @else if (r.status === 'in_review') { <p><button (click)="openPr(r)">Create pull request</button></p> }
             @for (n of r.notes; track n) { <p class="err">{{ n }}</p> }
             <ol>
               @for (s of r.steps; track s.id) {
@@ -55,6 +57,14 @@ export class RunList implements OnDestroy {
   ngOnDestroy() { clearInterval(this.timer); }
   refresh() { this.api.runs().subscribe((r) => this.runs.set(r)); }
   toggle(id: string) { this.open.set(this.open() === id ? '' : id); }
+
+  openPr(r: ChangeRecord) {
+    this.error.set('');
+    this.api.openPr(r.id).subscribe({
+      next: () => this.refresh(),
+      error: (e) => this.error.set(e.error?.detail ?? 'Could not create the pull request'),
+    });
+  }
 
   start(r: ChangeRecord) {
     this.error.set('');

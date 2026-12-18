@@ -14,7 +14,7 @@ export interface ChangeRecord {
   branch: string | null; executor: string | null; notes: string[];
   steps: { id: string; title: string; status: string; commit: string | null; changed_files: string[]; output: string }[];
   checks: { command: string; ok: boolean; output: string }[];
-  human_steps: string[]; pr_description_file: string | null;
+  human_steps: string[]; pr_description_file: string | null; pr_url: string | null;
 }
 
 export interface PlaybookStep { id: string; area?: string; title: string; detail: string; applies_to?: string[]; }
@@ -36,6 +36,7 @@ export class Api {
   execute(id: string, executor?: string): Observable<ChangeRecord> {
     return this.http.post<ChangeRecord>(`${BASE}/runs/${id}/execute`, null, { params: executor ? { executor } : {} });
   }
+  openPr(id: string): Observable<ChangeRecord> { return this.http.post<ChangeRecord>(`${BASE}/runs/${id}/pull-request`, null); }
   run(id: string): Observable<ChangeRecord> { return this.http.get<ChangeRecord>(`${BASE}/runs/${id}`); }
   upload(file: File): Observable<{ name: string }> {
     const f = new FormData(); f.append('file', file);

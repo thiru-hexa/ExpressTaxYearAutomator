@@ -76,6 +76,8 @@ class ChangeRecord(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     notes: list[str] = []
     branch: str | None = None
+    base_branch: str | None = None
+    pr_url: str | None = None
     executor: str | None = None
     steps: list[StepResult] = []
     checks: list[CheckResult] = []
