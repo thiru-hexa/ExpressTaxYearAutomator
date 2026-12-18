@@ -1,0 +1,52 @@
+from datetime import datetime, timezone
+from enum import Enum
+
+from pydantic import BaseModel, Field
+
+
+class Form(str, Enum):
+    F2290 = "2290"
+    F8849 = "8849"
+    F2290A = "2290A"
+
+
+class RunOption(int, Enum):
+    SCHEMA_RULES = 1
+    PREFILE = 2
+    TAX_YEAR = 3
+
+
+class RunStatus(str, Enum):
+    AWAITING_INPUT = "awaiting_input"
+    READY = "ready"
+    RUNNING = "running"
+    IN_REVIEW = "in_review"
+    FAILED = "failed"
+
+
+class OptionInfo(BaseModel):
+    option: RunOption
+    title: str
+    required_inputs: list[str]
+    commit_source: str  # "registry" | "user" | "form_prior_year"
+
+
+class RunCreate(BaseModel):
+    option: RunOption
+    form: Form
+    tax_year: int | None = Field(default=None, ge=2000, le=2100)
+    reference_commit_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{7,40}$")
+    schema_zip_name: str | None = None
+
+
+class ChangeRecord(BaseModel):
+    id: str
+    option: RunOption
+    form: Form
+    tax_year: int | None
+    reference_commit_ids: list[str]
+    schema_zip_name: str | None
+    playbook: str
+    status: RunStatus
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    notes: list[str] = []

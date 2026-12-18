@@ -1,0 +1,7 @@
+# Maps form + change type + tax year to reference commit IDs.
+# Seeded from the Confluence pages; update only via developer-reviewed PR.
+entries:
+  - {form: "2290", change_type: schema,   tax_year: 2024, commit_ids: ["0b12f061"]}
+  - {form: "8849", change_type: schema,   tax_year: 2023, commit_ids: ["161063a8"]}
+  - {form: "2290", change_type: prefile,  tax_year: 2026, commit_ids: ["807f6989", "3e591703", "d73bdf2e"]}
+  - {form: "2290", change_type: tax_year, tax_year: 2026, commit_ids: ["fae9570d", "493a0627", "d614a776", "d8e856b5", "db65254b"]}

@@ -1,0 +1,150 @@
+# Option 2 - Prefile changes for the upcoming tax year (enabled around May).
+# Source: ETT Confluence export - "Prefiling Changes", "Tech KT - Prefiling DB Level Changes",
+#   "Efile Changes", "ETT Web App Changes", "Mobile API / Public API / TSNA Changes", "Prefile Changes - ETT Control".
+# Placeholders: {YYYY} prefile tax year, {PYYY} prior tax year ({YYYY}-1), {YY-YY+1} e.g. 24-25.
+name: option2-prefile
+version: 1
+inputs: [form, tax_year, reference_commit_id, schema_zip_name]
+reference_commit: user_supplied           # commit that holds all prefile changes (e.g. 807f6989, 3e591703, d73bdf2e)
+includes_playbook: option1-schema-and-business-rules   # schema and rules from the ZIP are applied first, as separate work item
+excluded: [tax_year_flip]                 # no switch of current year, no removal of prefile flags
+
+allowed_files:
+  - "ExpressExcise.Solution/**/ExpressExcise.Services/PDFGeneration/**"
+  - "ExpressExcise.Solution/**/ExpressExcise.Services/Utilities/Constants.cs"
+  - "ExpressExcise.Solution/**/ExpressExcise.Services/TaxAudit/**"
+  - "ExpressExcise.Solution/**/ExpressExcise.Efile.BO/**/EfileStatus*"
+  - "ExpressExcise.Solution/**/Efile.Web/Views/Efile/AdvanceFilingTab.cshtml"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Web.config"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Controllers/Form2290Controller.cs"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Views/Form2290/**"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Content/UploadVehicles/**"
+  - "ExpressExcise.Solution/**/AutoFac.cs"
+  - "ExpressExcise.Solution/**/BootStrappersController.cs"
+  - "ExpressExcise.Solution/**/WCFNInjectModule.cs"
+  - "ExpressExcise.Solution/**/ChangeAppStatusBLL.cs"
+  - "ExpressExcise.Solution/**/ConvertToAppXML.cs"
+  - "ExpressExcise.Solution/**/SmartUploadService.cs"
+  - "ExpressExcise.Localization/**"
+  - "MobileApi/**/Web.config"
+  - "PublicApi/**/Web.config"
+  - "TSNA.Control.Web/Web.config"
+  - "TSNA.Control.Web/Views/Form2290/**"
+  - "TSNA.Control.Web/Views/Form8849/**"
+  - "ETT.ControlSystem/**/TaxEngineService.cs"
+  - "ETT.ControlSystem/**/PDFGeneration/**"
+  - "ETT.ControlSystem/**/PDFResources/**"
+  - "sql/prefile/**"                      # generated SQL scripts and config change list
+  - "docs/changes/**"
+  - "**/Tests/**"
+
+steps:
+  # ---- Secure web app / services ----
+  - id: p1
+    area: secure-app
+    title: "Add Form2290TY{YYYY}PDFService"
+    detail: "Copy Form2290TY{PYYY}PDFService.cs and IForm2290TY{PYYY}PDFService.cs, replace TY{PYYY} then {PYYY} with {YYYY}. Same for Form2290Amendment{PYYY}PDFService (all 7 references)."
+  - id: p2
+    area: secure-app
+    title: "Voucher PDF methods"
+    detail: "In Form2290VService.cs copy GenerateForm2290V{PYYY}PDF() and GenerateForm2290AmendmentVPDF_{PYYY}() to {YYYY} versions."
+  - id: p3
+    area: secure-app
+    title: "Register the new services"
+    detail: "AutoFac.cs (RegisterType), BootStrappersController.cs, WCFNInjectModule.cs (Bind), and add `new Form2290TY{YYYY}PDFService(...)` in ChangeAppStatusBLL.cs, ConvertToAppXML.cs, SmartUploadService.cs."
+  - id: p4
+    area: secure-app
+    title: "Constants"
+    detail: "In Constants.cs copy the Tax Year section (TY{PYYY}) and the PDF Mapping section; add the 5 form 2290 S3 path constants and the voucher path (F2290V{YYYY}) for {YYYY}. Same S3 path constants in the Efile app."
+  - id: p5
+    area: secure-app
+    title: "Tax audit class"
+    detail: "Copy Form2290TY{PYYY}TaxReturnAudit to Form2290TY{YYYY}TaxReturnAudit; add the else-if branch in GetForm2290TaxAudit() / TaxEngine.cs / AuditErrorsJson()."
+  - id: p6
+    area: secure-app
+    title: "Taxable vehicles upload template"
+    detail: "Add the {YYYY} case in Form2290Controller.GetDocumentFile() and ExportVehiclesForm2290(); copy TaxableVehicles{PYYY}Template_EE.xlsx and .csv to {YYYY} names (month dropdown content is a human step)."
+  - id: p7
+    area: secure-app
+    title: "Views and labels"
+    detail: "SingleVehicle.cshtml quick-filing labels (PriorYear_Suspen_TY... and _1) and QuickFilingLabel.resx plus es-US resx; VehiclesLabel.resx Privately_Purchase_Txt4/5/6; search every {PYYY} in the single-vehicle flow and judge each one."
+  - id: p8
+    area: secure-app
+    title: "Secure web.config"
+    detail: "UseAdvanceFiles False to True. (EfileTempStatus becomes TY{YYYY}; returns stay On-Hold until IRS opens submissions.)"
+  # ---- Efile ----
+  - id: p9
+    area: efile
+    title: "Status enum"
+    detail: "Add TY{YYYY} value to EfileStatus enum in ExpressExcise.Efile.BO."
+  - id: p10
+    area: efile
+    title: "Advance filing tab"
+    detail: "AdvanceFilingTab.cshtml: add else-if in GetStatusNameForAdvanceFiling() with the new enum id. The pre-filing tab is shown only when AdvanceFiling is True."
+  # ---- APIs ----
+  - id: p11
+    area: mobile-api
+    title: "Mobile API config"
+    detail: "UseAdvanceFiling False to True; StartUpPopupPhoneURL and StartUpPopupTabURL point to the prefile banner images."
+  - id: p12
+    area: public-api
+    title: "Public API config"
+    detail: "SupportedTaxYears add {YYYY} and drop the oldest; UseAdvanceFiling False to True. No code changes."
+  # ---- TSNA ----
+  - id: p13
+    area: tsna
+    title: "TSNA config"
+    detail: "IsPrefiling False to True."
+  - id: p14
+    area: tsna
+    title: "TSNA views"
+    detail: "Form2290ReturnDetails.cshtml tax year dropdown (shift text and value by one year); _LowMileageCreditPopup.cshtml add the new July-June item and remove the last; Form8849 _LowMileageCredit.cshtml likewise."
+  # ---- Control ----
+  - id: p15
+    area: control
+    title: "ETT Control tax engine"
+    detail: "TaxEngineService.cs: copy the {PYYY} else-if blocks (tax, voucher PDF, amendment voucher PDF, amendment PDF) and GenerateForm2290V{PYYY}PDF / GenerateForm2290AmendmentVPDF_{PYYY} methods to {YYYY}. Add Form2290TY{YYYY}PDFService, add f2290_{YYYY} to PDFResources.resx and Designer.cs."
+  - id: p16
+    area: control
+    title: "Control web.config"
+    detail: "NOT changed for prefile (TaxYear stays until the tax year change)."
+  # ---- Database (draft only) ----
+  - id: p17
+    area: database
+    title: "Draft prefile SQL script"
+    detail: "Write sql/prefile/{YYYY}_prefile.sql plus a rollback script for ExpressTruckTaxDB, per db_script below. Never executed by the pipeline."
+  - id: p18
+    area: config
+    title: "Draft config change list"
+    detail: "List every web.config key changed above, per application, for the deployment checklist."
+  - id: p19
+    area: schema
+    title: "Schema and business rules"
+    detail: "Run the Option 1 playbook on the supplied ZIP as a separate work item."
+
+db_script:
+  database: ExpressTruckTaxDB
+  statements:
+    - "INSERT ee_Static_Tax_Years: Tax_Year={YYYY}, Tax_Year_Type='PreFile_Year', Is_Efile_Certified=0, timestamps GETDATE(), 0"
+    - "INSERT ee_Static_Vehicle_Taxes ... SELECT from Tax_Year={PYYY} where Is_Deleted=0, with Tax_Year={YYYY} and GETDATE() timestamps"
+    - "INSERT ee_Static_Groups: Group_Name='Pre-Filed {YY-YY+1}', description 'Pre Filed {YYYY} Tax Year'"
+    - "UPDATE ee_Static_Mail_Templates Mail_Subject = 'Congratulations! You Have Prefiled Your {YYYY}-{YY+1} @@FormName!' WHERE Mail_Template_Id=31 (confirm id)"
+    - "INSERT ee_Static_FRB_Holidays ... SELECT from Year_Value={PYYY} with Year_Value={YYYY}"
+    - "ALTER trigger trgReturnFinalStep (ee_Efile_Temp): in the Prefiling Tax section set group_id to the new Pre-Filed group id, set the group_id in the ee_Group_Member_Details insert, set Tax_Year and Year to {YYYY}"
+
+human_steps:
+  - "Form PDF field mapping in Adobe Acrobat: copy field properties from last year's PDF onto IRS's draft PDF, unlock/relock fields (IRS draft appears Dec-Jan, final around June)."
+  - "Upload the 4 PDFs to AWS S3 (API original and draft, secure app original and draft; amendment voucher too) and create the {YYYY} folder under StaticFiles/Forms, copy last year's files, and cut the voucher PDF to the payment voucher page."
+  - "Taxable vehicles template: unhide and unprotect sheet 2, update purchase month list, reprotect and hide (the sheet password is in the team vault, not in this repo)."
+  - "Check FRB holiday dates against the Federal Reserve schedule (they differ year to year)."
+  - "Mail template wording approval; prefile banner images; home site prefile pages and popups."
+  - "Disable the Ready Return option during prefile; the prefile alert popup appears instead."
+  - "UAT checks from past prefile summary: payment date display, last day to file/pay dates, suspended-vehicle year labels, mobile banner."
+  - "Deployment: site down, stop APPXML, SEND, GETACK services, deploy, web.config, DB changes, sanity check, restart services, site up."
+
+checks:
+  - build succeeds
+  - existing regression suite passes
+  - changed files are all inside allowed_files
+  - every {PYYY} to {YYYY} replacement is listed in the review notes
+  - SQL script has a rollback script and was not executed

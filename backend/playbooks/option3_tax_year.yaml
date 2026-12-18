@@ -1,0 +1,113 @@
+# Option 3 - Tax year change (rolled out around 1 July). Commit IDs come from the registry; the user supplies none.
+# Source: ETT Confluence export - "Tax Year Changes", "Tech KT - DB Level Changes", "Tax Year Change - Points",
+#   "ETT Control / Mobile API / Partner Site / Public API / TSNA Tax Year Changes", "ETT Secure Web App Tax Year Changes".
+# Placeholders: {YYYY} new tax year, {PYYY} prior tax year.
+name: option3-tax-year
+version: 1
+inputs: [form, tax_year]
+reference_commit: registry                # fae9570d, 493a0627, d614a776, d8e856b5, db65254b ... (change_type=tax_year)
+excluded: [schema, business_rules]        # schema and rules belong to Option 1 or 2
+
+allowed_files:
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Web.config"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Views/Form2290/**"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Views/Form8849/**"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Views/Business/**"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Content/Images/Form2290-PDFPreview.png"
+  - "ExpressExcise.Solution/**/ExpressExcise.Web.App/Content/UploadVehicles/**"
+  - "ExpressExcise.Solution/**/ExpressExcise.Services/Utilities/Constants.cs"
+  - "ExpressExcise.Localization/**"
+  - "MobileApi/**/Web.config"
+  - "PublicApi/**/Web.config"
+  - "TSNA.Control.Web/Web.config"
+  - "TSNA.Control.Web/Views/**"
+  - "ExpressTruckTax.Web.Partners/Web.config"
+  - "ExpressTruckTax.Web.Partners/Views/**"
+  - "ETT.ControlSystem/**/Web.config"
+  - "ETT.ControlSystem/**/TaxEngineService.cs"
+  - "ETT.ControlSystem/**/PDFGeneration/**"
+  - "ETT.ControlSystem/**/PDFResources/**"
+  - "sql/tax_year/**"
+  - "docs/changes/**"
+  - "**/Tests/**"
+
+steps:
+  - id: t1
+    area: secure-app
+    title: "Secure web.config"
+    detail: "IsPrefiling True to False; TaxYear {PYYY} to {YYYY}; 8849TaxYear {PYYY} to {YYYY}."
+  - id: t2
+    area: secure-app
+    title: "Single vehicle labels"
+    detail: "SingleVehicle.cshtml prior-year suspended-vehicle labels move forward one year (PriorYear_Suspen_TY... and _1). Localization: QuickFilingLabel.resx and es-US (current year = Tax Year -1 text; PriorYear_Suspen_Txt9/10 = year-1; Txt7/8 = year-2), VehiclesLabel.resx and es-US (Privately_Purchase_Txt6 current, Txt5 year-1, Txt4 year-2)."
+  - id: t3
+    area: secure-app
+    title: "Business pages"
+    detail: "Views/Business create.cshtml and update.cshtml (line ~484) reference the new Form 2290 preview image; the new Content/Images/Form2290-PDFPreview.png is a human step and keeps the same size."
+  - id: t4
+    area: secure-app
+    title: "Sold/destroyed credit date logic"
+    detail: "Add the new tax year section in ChangeDate() in Form2290 and Form8849 _savesolddestroyedcredit.cshtml."
+  - id: t5
+    area: secure-app
+    title: "Upload template names"
+    detail: "Bulk upload template names (TaxableVehicles{YYYY}Template_EE.xlsx and .csv) in Form2290Controller export/download methods."
+  - id: t6
+    area: control
+    title: "ETT Control web.config"
+    detail: "TaxYear {PYYY} to {YYYY} (together with the Form2290, Form2290V and 2290_Instruction file names)."
+  - id: t7
+    area: control
+    title: "ETT Control tax engine"
+    detail: "TaxEngineService.cs: copy {PYYY} else-if blocks and voucher methods to {YYYY} if not already done in prefile; Form2290TY{YYYY}PDFService and PDFResources f2290_{YYYY} (resx and Designer.cs)."
+  - id: t8
+    area: mobile-api
+    title: "Mobile API config"
+    detail: "UseAdvanceFiling True to False; TaxYear and 8849TaxYear {PYYY} to {YYYY}. DLL changes are enough to deploy."
+  - id: t9
+    area: public-api
+    title: "Public API config"
+    detail: "SupportedTaxYears, TYForCreditVehicles and TYForCreditVehicles8849 add {YYYY}, drop oldest; UseAdvanceFiling True to False; TaxYear and 8849TaxYear to {YYYY}. Same files moved to the v1.5 folder as well."
+  - id: t10
+    area: tsna
+    title: "TSNA config and views"
+    detail: "web.config IsPrefiling True to False and TaxYear to {YYYY}; Form2290ReturnDetails.cshtml tax year dropdown (keep 3 supported years); _LowMileageCreditPopup, _SoldDestroyedCreditPopup, Form8849 _LowMileageCredit and _SoldorDestroyedVehicleCredit: add new July-June item, drop the last."
+  - id: t11
+    area: partners
+    title: "Partner site"
+    detail: "web.config TaxYear; Views/Form2290 Form2290OrderDetails.cshtml (tax year dropdown add new, remove oldest; Form2290AffiliateOrderDetails_TaxYear; copy the if-block at ~line 2755 and change older block to else-if); Views/Home Returns.cshtml (FirstUsedYear dropdown, tab for new year, remove oldest tab, _TaxYear, GetReturnListByYear), ReturnDetails.cshtml find-and-replace after review."
+  - id: t12
+    area: database
+    title: "Draft tax year SQL script"
+    detail: "Write sql/tax_year/{YYYY}_tax_year.sql and rollback per db_script below. Run only after code is in production (1 July). Never executed by the pipeline."
+  - id: t13
+    area: config
+    title: "Draft config change list"
+    detail: "Per service: APPMOV, APPXML, IRSXML and XMLVAL services, e-file web, API and mobile API apps; TaxYear, 8849TaxYear, prefiling flag False."
+
+db_script:
+  database: ExpressTruckTaxDB
+  run_when: "1 July, after the tax year code is deployed to production"
+  statements:
+    - "INSERT ee_Static_Groups: Group_Name='2290 Filed {YY-YY+1}', description 'For Taxyear {YYYY}'"
+    - "UPDATE ee_Static_Tax_Years: oldest supported year to Tax_Year_Type='Prior_Paper', Is_Efile_Certified=0 (confirm row by Tax_Years_Id)"
+    - "UPDATE ee_Static_Tax_Years: {PYYY} row to 'Prior_EFile', Is_Efile_Certified=1"
+    - "UPDATE ee_Static_Tax_Years: {YYYY} PreFile_Year row to 'Current_Year', Is_Efile_Certified=1"
+    - "ALTER trigger trgReturnFinalStep: copy the prior year Filing section for the year before current, set group_id to that year's group, set group_id in the ee_Group_Member_Details insert, set Tax_Year; then update the Current Tax Year section to {YYYY} with the new filed group id"
+  note: "Tax_Years_Id values in the Confluence page are examples; the script must look rows up by Tax_Year, not by id."
+
+human_steps:
+  - "Values that depend on IRS guidance: confirm the final IRS form, instructions and 'What's New' text."
+  - "Home site: update the HVUT 2290 tax calculator XML (weight categories and prices) from IRS price revisions; update the tax year text on the home site."
+  - "Update template purchase-month list, new Form2290-PDFPreview.png (same width and height), and the S3 files."
+  - "Remove all pre-filing references from the UI before the actual tax year filing; enable Ready Return again after prefile is over."
+  - "Deployment order: code changes, site down, stop all Windows services including the email service, secure app build, web.config and DB changes, efile build and deploy, sanity check, move e-file UI and services to PROD, their DB and web.config changes."
+  - "Release cut-over: change status TY{YYYY} to INIT for one return, process every efile stage by hand, then a few more, then all, then restart services. Production cut-over and first live returns stay with people."
+  - "UAT review of due dates: they follow the first used month and the IRS table; holidays add a day."
+
+checks:
+  - build succeeds
+  - existing regression suite passes
+  - changed files are all inside allowed_files
+  - no {PYYY} to {YYYY} change touches schema or business rule files
+  - SQL script has a rollback script and was not executed
