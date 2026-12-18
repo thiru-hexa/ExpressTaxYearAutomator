@@ -12,9 +12,11 @@ class InputError(ValueError):
 
 
 OPTIONS_INFO = {
-    RunOption.SCHEMA_RULES: ("Schema and business rule changes only", ["form", "schema_zip_name"], "form_prior_year"),
-    RunOption.PREFILE: ("Prefile changes for the upcoming tax year", ["form", "tax_year", "reference_commit_id", "schema_zip_name"], "user"),
-    RunOption.TAX_YEAR: ("Tax year change", ["form", "tax_year"], "registry"),
+    RunOption.SCHEMA_RULES: ("Schema and business rule changes only",
+                             ["form", "tax_year", "schema_zip_name", "schema_version", "project_location"], "form_prior_year"),
+    RunOption.PREFILE: ("Prefile changes for the upcoming tax year",
+                        ["form", "tax_year", "reference_commit_id", "schema_zip_name", "schema_version", "project_location"], "user"),
+    RunOption.TAX_YEAR: ("Tax year change", ["form", "tax_year", "project_location"], "registry"),
 }
 CHANGE_TYPE = {RunOption.SCHEMA_RULES: "schema", RunOption.PREFILE: "prefile", RunOption.TAX_YEAR: "tax_year"}
 
@@ -49,6 +51,8 @@ def create_run(req: RunCreate) -> ChangeRecord:
         tax_year=req.tax_year,
         reference_commit_ids=commits,
         schema_zip_name=req.schema_zip_name,
+        schema_version=req.schema_version,
+        project_location=req.project_location,
         playbook=playbook["name"],
         status=RunStatus.READY,
     )

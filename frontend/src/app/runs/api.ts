@@ -6,6 +6,7 @@ export interface OptionInfo { option: number; title: string; required_inputs: st
 export interface RunCreate {
   option: number; form: string; tax_year?: number | null;
   reference_commit_id?: string | null; schema_zip_name?: string | null;
+  schema_version?: string | null; project_location?: string | null;
 }
 export interface ChangeRecord {
   id: string; option: number; form: string; tax_year: number | null;

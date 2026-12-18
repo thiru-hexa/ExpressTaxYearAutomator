@@ -19,6 +19,13 @@ import { Api, OptionInfo } from './api';
     @if (needs('tax_year')) { <label>Tax year <input type="number" [(ngModel)]="taxYear" /></label> }
     @if (needs('reference_commit_id')) { <label>Reference commit ID <input [(ngModel)]="commit" /></label> }
     @if (needs('schema_zip_name')) { <label>Schema &amp; business rule ZIP <input type="file" (change)="onZip($any($event.target).files?.[0])" /></label> }
+    @if (needs('schema_version')) { <label>Schema version <input [(ngModel)]="schemaVersion" placeholder="e.g. 1.0 or V1_0" /></label> }
+    @if (needs('project_location')) {
+      <label>Project location (folder)
+        <input [(ngModel)]="location" placeholder="C:\\Projects\\ExpressTruckTax" />
+      </label>
+      <p class="hint">If the folder is empty or missing, the code is cloned from GitHub (develop) and a work branch is created, then the project opens in VS Code. Every change is built.</p>
+    }
     @if (option() === 3) { <p class="hint">Commit IDs are pulled from the registry.</p> }
     <button (click)="submit()">Start run</button>
     @if (error()) { <p class="err">{{ error() }}</p> }
@@ -35,6 +42,8 @@ export class NewRun {
   taxYear: number | null = null;
   commit = '';
   zip = '';
+  schemaVersion = '';
+  location = '';
   zipFile: File | null = null;
   error = signal('');
 
@@ -58,6 +67,7 @@ export class NewRun {
     this.api.createRun({
       option: this.option(), form: this.form, tax_year: this.taxYear,
       reference_commit_id: this.commit || null, schema_zip_name: this.zip || null,
+      schema_version: this.schemaVersion || null, project_location: this.location || null,
     }).subscribe({
       next: () => this.router.navigateByUrl('/runs'),
       error: (e) => this.error.set(e.error?.detail ?? 'Request failed'),

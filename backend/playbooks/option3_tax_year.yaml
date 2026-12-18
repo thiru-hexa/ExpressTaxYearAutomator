@@ -2,9 +2,22 @@
 # Source: ETT Confluence export - "Tax Year Changes", "Tech KT - DB Level Changes", "Tax Year Change - Points",
 #   "ETT Control / Mobile API / Partner Site / Public API / TSNA Tax Year Changes", "ETT Secure Web App Tax Year Changes".
 # Placeholders: {YYYY} new tax year, {PYYY} prior tax year.
+# Setup (every option): the system asks for the inputs below, then
+#   1. project_location empty or missing -> git clone {repo_url}; existing git repo -> must be clean
+#   2. check out {base_branch} (and fast-forward it), create the work branch
+#   3. open the project in VS Code for the follow-up edits
+#   4. build before the first step and after EVERY change; a broken build gets bounded agent fix attempts
 name: option3-tax-year
-version: 1
-inputs: [form, tax_year]
+version: 2
+inputs: [form, tax_year, project_location]
+setup:
+  repo_url: https://github.com/bestpass/ExpressTruckTax.git
+  base_branch: develop
+  branch: "taxyear-changes-form{FORM}-{YYYY}"                    # e.g. taxyear-changes-form2290-2027
+  open_project: ExpressExcise.Efile.Web
+build:
+  project: ExpressExcise.Solution.sln
+  after_every_change: true
 reference_commit: registry                # fae9570d, 493a0627, d614a776, d8e856b5, db65254b ... (change_type=tax_year)
 excluded: [schema, business_rules]        # schema and rules belong to Option 1 or 2
 

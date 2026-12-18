@@ -38,6 +38,8 @@ class RunCreate(BaseModel):
     tax_year: int | None = Field(default=None, ge=2000, le=2100)
     reference_commit_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{7,40}$")
     schema_zip_name: str | None = None
+    schema_version: str | None = Field(default=None, pattern=r"^[Vv]?\d+(?:[._]\d+)*$")
+    project_location: str | None = None
 
 
 class StepStatus(str, Enum):
@@ -55,6 +57,7 @@ class StepResult(BaseModel):
     status: StepStatus = StepStatus.PENDING
     changed_files: list[str] = []
     commit: str | None = None
+    build_ok: bool | None = None
     output: str = ""
 
 
@@ -71,6 +74,8 @@ class ChangeRecord(BaseModel):
     tax_year: int | None
     reference_commit_ids: list[str]
     schema_zip_name: str | None
+    schema_version: str | None = None
+    project_location: str | None = None
     playbook: str
     status: RunStatus
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

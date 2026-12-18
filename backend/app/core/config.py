@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     check_commands: list[str] = []     # deterministic checks, e.g. ["dotnet build", "dotnet test"]
 
 
+    # Workspace (project location bootstrap) and build
+    repo_url: str = "https://github.com/bestpass/ExpressTruckTax.git"
+    base_branch: str = "develop"
+    open_in_vscode: bool = True
+    code_bin: str = "code"
+    msbuild_path: str | None = None    # auto-detected with vswhere when empty
+    build_fix_attempts: int = 2        # times the agent may fix a broken build before the run fails
+    build_timeout_seconds: int = 1800
+
     # Pull requests (opened after a run reaches in_review)
     create_pr: bool = True
     pr_draft: bool = True

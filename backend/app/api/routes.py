@@ -4,7 +4,7 @@ from app.models.schemas import ChangeRecord, OptionInfo, RunCreate, RunOption
 from pathlib import Path
 
 from app.core.config import settings
-from app.services import orchestrator, pullrequests, runs
+from app.services import orchestrator, pullrequests, runs, workspace
 from app.services.executors import get_executor
 from app.services.placeholders import PlaceholderError
 from app.services.playbooks import load_playbook
@@ -67,7 +67,7 @@ def execute_run(run_id: str, background: BackgroundTasks, executor: str | None =
     try:
         ex = get_executor(executor)
         orchestrator.preflight(rec, ex)
-    except (orchestrator.PreflightError, PlaceholderError, ValueError) as e:
+    except (orchestrator.PreflightError, PlaceholderError, workspace.WorkspaceError, ValueError) as e:
         raise HTTPException(status_code=422, detail=str(e))
     if rec.id in orchestrator._active:
         raise HTTPException(status_code=409, detail="Run is already executing")
@@ -93,10 +93,10 @@ def open_pull_request(run_id: str):
         raise HTTPException(status_code=404, detail="Run not found")
     if rec.status.value != "in_review":
         raise HTTPException(status_code=422, detail="Only runs in review (all steps and checks passed) get a pull request")
-    if not settings.target_repo:
-        raise HTTPException(status_code=422, detail="ETT_TARGET_REPO is not set")
+    if not rec.project_location:
+        raise HTTPException(status_code=422, detail="Run has no project location")
     try:
-        rec.pr_url = pullrequests.open_pull_request(rec, Path(settings.target_repo))
+        rec.pr_url = pullrequests.open_pull_request(rec, Path(rec.project_location))
     except (pullrequests.PullRequestError, orchestrator.gitops.GitError) as e:
         raise HTTPException(status_code=502, detail=str(e))
     runs.save_run(rec)

@@ -2,9 +2,22 @@
 # Source: ETT Confluence export - "Prefiling Changes", "Tech KT - Prefiling DB Level Changes",
 #   "Efile Changes", "ETT Web App Changes", "Mobile API / Public API / TSNA Changes", "Prefile Changes - ETT Control".
 # Placeholders: {YYYY} prefile tax year, {PYYY} prior tax year ({YYYY}-1), {YY-YY+1} e.g. 24-25.
+# Setup (every option): the system asks for the inputs below, then
+#   1. project_location empty or missing -> git clone {repo_url}; existing git repo -> must be clean
+#   2. check out {base_branch} (and fast-forward it), create the work branch
+#   3. open the project in VS Code for the follow-up edits
+#   4. build before the first step and after EVERY change; a broken build gets bounded agent fix attempts
 name: option2-prefile
-version: 1
-inputs: [form, tax_year, reference_commit_id, schema_zip_name]
+version: 2
+inputs: [form, tax_year, reference_commit_id, schema_zip_name, schema_version, project_location]
+setup:
+  repo_url: https://github.com/bestpass/ExpressTruckTax.git
+  base_branch: develop
+  branch: "prefile-changes-form{FORM}-{YYYY}"                    # e.g. prefile-changes-form2290-2027
+  open_project: ExpressExcise.Efile.Web
+build:
+  project: ExpressExcise.Solution.sln
+  after_every_change: true
 reference_commit: user_supplied           # commit that holds all prefile changes (e.g. 807f6989, 3e591703, d73bdf2e)
 includes_playbook: option1-schema-and-business-rules   # schema and rules from the ZIP are applied first, as separate work item
 excluded: [tax_year_flip]                 # no switch of current year, no removal of prefile flags
