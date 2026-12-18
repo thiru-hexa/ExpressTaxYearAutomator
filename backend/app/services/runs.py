@@ -63,3 +63,16 @@ def list_runs() -> list[ChangeRecord]:
 def get_run(run_id: str) -> ChangeRecord | None:
     p = _records_dir() / f"{run_id}.json"
     return ChangeRecord(**json.loads(p.read_text(encoding="utf-8"))) if p.exists() else None
+
+
+def save_run(rec: ChangeRecord) -> None:
+    (_records_dir() / f"{rec.id}.json").write_text(rec.model_dump_json(indent=2), encoding="utf-8")
+
+
+def save_upload(name: str, data: bytes) -> str:
+    from pathlib import Path
+    safe = Path(name).name
+    d = settings.data_dir / "uploads"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / safe).write_bytes(data)
+    return safe

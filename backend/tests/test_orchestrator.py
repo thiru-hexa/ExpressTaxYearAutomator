@@ -1,0 +1,121 @@
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.core.config import settings
+from app.models.schemas import ChangeRecord, Form, RunOption, RunStatus, StepStatus
+from app.services import orchestrator, runs
+from app.services.executors import DryRunExecutor, ExecResult
+from app.services.globs import disallowed, matches_any
+
+
+def test_globs():
+    assert matches_any("ExpressExcise.Efile.Core/BLL/BusinessValidations/Form2290_TY2027Validations.cs",
+                       ["ExpressExcise.Efile.Core/BLL/BusinessValidations/**"])
+    assert matches_any("a/b/Web.config", ["a/*/Web.config"])
+    assert not matches_any("a/b/c/Web.config", ["a/*/Web.config"])
+    assert disallowed(["x/ok.cs", "x/bad.cs"], ["x/ok.cs"]) == ["x/bad.cs"]
+
+
+def _rec(option=RunOption.TAX_YEAR, year=2027, form=Form.F2290):
+    return ChangeRecord(id="t1", option=option, form=form, tax_year=year, reference_commit_ids=["abc1234"],
+                        schema_zip_name=None, playbook="x", status=RunStatus.READY)
+
+
+def test_dry_run_plans_all_steps(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    saved = []
+    rec = orchestrator.execute(_rec(), lambda r: saved.append(r.status), DryRunExecutor())
+    assert rec.status == RunStatus.READY and len(rec.steps) == 13
+    assert all(s.status == StepStatus.DONE for s in rec.steps)
+    assert "2027" in rec.steps[0].output and "{YYYY}" not in rec.steps[0].output
+    assert rec.human_steps and Path(rec.pr_description_file).exists()
+
+
+def test_needs_tax_year():
+    with pytest.raises(ValueError):
+        orchestrator.preflight(_rec(year=None), DryRunExecutor())
+
+
+def test_option1_skips_8849_only_step_for_2290(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    rec = orchestrator.execute(_rec(RunOption.SCHEMA_RULES), lambda r: None, DryRunExecutor())
+    assert [s.status for s in rec.steps if s.id == "s12"] == [StepStatus.SKIPPED]
+
+
+def test_option2_includes_option1_steps(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    rec = orchestrator.execute(_rec(RunOption.PREFILE), lambda r: None, DryRunExecutor())
+    ids = [s.id for s in rec.steps]
+    assert "p19" not in ids and "o1.s2" in ids
+
+
+# ---- real git repo with a fake agent ----
+def _repo(tmp_path):
+    r = tmp_path / "repo"
+    (r / "ExpressExcise.Web.App").mkdir(parents=True)
+    (r / "ExpressExcise.Web.App" / "Web.config").write_text("TaxYear=2026\n")
+    for c in (["init", "-q", "-b", "main"], ["add", "-A"],
+              ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]):
+        subprocess.run(["git", *c], cwd=r, check=True)
+    sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=r, capture_output=True, text=True).stdout.strip()
+    return r, sha
+
+
+class FakeAgent:
+    name, needs_repo = "fake", True
+
+    def __init__(self, mode):
+        self.mode, self.calls = mode, 0
+
+    def run(self, prompt, cwd, tools):
+        self.calls += 1
+        if self.mode == "stop":
+            return ExecResult(True, "can't\nSTOP: Software ID missing")
+        f = "ExpressExcise.Web.App/Web.config" if self.mode == "ok" else "Secret/other.cs"
+        (cwd / f).parent.mkdir(exist_ok=True)
+        (cwd / f).write_text(f"edited {self.calls}\n")
+        return ExecResult(True, "done")
+
+
+def _setup(tmp_path, monkeypatch):
+    repo, sha = _repo(tmp_path)
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    monkeypatch.setattr(settings, "target_repo", repo)
+    rec = _rec()
+    rec.reference_commit_ids = [sha]
+    return repo, rec
+
+
+def test_allowed_change_is_committed_on_work_branch(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(orchestrator, "_work_items", lambda o, p: [
+        {"id": "x1", "title": "t", "detail": "d", "allowed": ["ExpressExcise.Web.App/Web.config"], "db": None}])
+    out = orchestrator.execute(rec, lambda r: None, FakeAgent("ok"))
+    assert out.status == RunStatus.IN_REVIEW and out.branch.startswith("ett/t1-")
+    assert out.steps[0].commit and out.steps[0].changed_files == ["ExpressExcise.Web.App/Web.config"]
+
+
+def test_file_outside_allowed_list_fails_and_is_discarded(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(orchestrator, "_work_items", lambda o, p: [
+        {"id": "x1", "title": "t", "detail": "d", "allowed": ["ExpressExcise.Web.App/**"], "db": None}])
+    out = orchestrator.execute(rec, lambda r: None, FakeAgent("bad"))
+    assert out.status == RunStatus.FAILED and "Secret/other.cs" in out.notes[-1]
+    assert not (repo / "Secret" / "other.cs").exists()
+
+
+def test_stop_marker_halts_run(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    agent = FakeAgent("stop")
+    out = orchestrator.execute(rec, lambda r: None, agent)
+    assert out.status == RunStatus.STOPPED and agent.calls == 1
+    assert out.steps[1].status == StepStatus.PENDING
+
+
+def test_dirty_repo_refused(tmp_path, monkeypatch):
+    repo, rec = _setup(tmp_path, monkeypatch)
+    (repo / "dirty.txt").write_text("x")
+    with pytest.raises(orchestrator.PreflightError):
+        orchestrator.preflight(rec, FakeAgent("ok"))

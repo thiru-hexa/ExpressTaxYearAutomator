@@ -18,7 +18,7 @@ import { Api, OptionInfo } from './api';
     </label>
     @if (needs('tax_year')) { <label>Tax year <input type="number" [(ngModel)]="taxYear" /></label> }
     @if (needs('reference_commit_id')) { <label>Reference commit ID <input [(ngModel)]="commit" /></label> }
-    @if (needs('schema_zip_name')) { <label>Schema &amp; business rule ZIP <input type="file" (change)="zip = $any($event.target).files?.[0]?.name ?? ''" /></label> }
+    @if (needs('schema_zip_name')) { <label>Schema &amp; business rule ZIP <input type="file" (change)="onZip($any($event.target).files?.[0])" /></label> }
     @if (option() === 3) { <p class="hint">Commit IDs are pulled from the registry.</p> }
     <button (click)="submit()">Start run</button>
     @if (error()) { <p class="err">{{ error() }}</p> }
@@ -35,13 +35,25 @@ export class NewRun {
   taxYear: number | null = null;
   commit = '';
   zip = '';
+  zipFile: File | null = null;
   error = signal('');
 
   constructor() { this.api.options().subscribe((o) => this.options.set(o)); }
 
   needs(field: string) { return this.options().find((o) => o.option === this.option())?.required_inputs.includes(field) ?? false; }
 
+  onZip(f?: File) { this.zipFile = f ?? null; this.zip = f?.name ?? ''; }
+
   submit() {
+    if (this.zipFile && this.needs('schema_zip_name')) {
+      this.api.upload(this.zipFile).subscribe({
+        next: (u) => { this.zip = u.name; this.create(); },
+        error: (e) => this.error.set(e.error?.detail ?? 'Upload failed'),
+      });
+    } else { this.create(); }
+  }
+
+  private create() {
     this.error.set('');
     this.api.createRun({
       option: this.option(), form: this.form, tax_year: this.taxYear,

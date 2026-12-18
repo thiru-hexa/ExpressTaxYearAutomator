@@ -13,5 +13,13 @@ class Settings(BaseSettings):
     registry_file: Path = BASE_DIR / "registry" / "commit_registry.yaml"
     data_dir: Path = BASE_DIR / "data"
 
+    # Orchestrator
+    executor: str = "dry-run"          # "dry-run" (plan only) or "claude" (Claude Code headless)
+    target_repo: Path | None = None    # git working copy of the ETT code the agents change
+    claude_bin: str = "claude"
+    claude_model: str | None = None
+    step_timeout_seconds: int = 1800
+    check_commands: list[str] = []     # deterministic checks, e.g. ["dotnet build", "dotnet test"]
+
 
 settings = Settings()

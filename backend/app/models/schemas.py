@@ -21,6 +21,7 @@ class RunStatus(str, Enum):
     READY = "ready"
     RUNNING = "running"
     IN_REVIEW = "in_review"
+    STOPPED = "stopped"  # a step could not be done as written, needs a developer
     FAILED = "failed"
 
 
@@ -39,6 +40,30 @@ class RunCreate(BaseModel):
     schema_zip_name: str | None = None
 
 
+class StepStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    SKIPPED = "skipped"
+    STOPPED = "stopped"
+    FAILED = "failed"
+
+
+class StepResult(BaseModel):
+    id: str
+    title: str
+    status: StepStatus = StepStatus.PENDING
+    changed_files: list[str] = []
+    commit: str | None = None
+    output: str = ""
+
+
+class CheckResult(BaseModel):
+    command: str
+    ok: bool
+    output: str = ""
+
+
 class ChangeRecord(BaseModel):
     id: str
     option: RunOption
@@ -50,3 +75,9 @@ class ChangeRecord(BaseModel):
     status: RunStatus
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     notes: list[str] = []
+    branch: str | None = None
+    executor: str | None = None
+    steps: list[StepResult] = []
+    checks: list[CheckResult] = []
+    human_steps: list[str] = []
+    pr_description_file: str | None = None
